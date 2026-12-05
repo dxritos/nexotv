@@ -49,6 +49,7 @@ export default function Serie() {
   const [completados, setCompletados] = useState<Record<string, true>>({});
   const [gaveta, setGaveta] = useState(false);
   const infoRef = useRef<InfoSerie | null>(null);
+  const jaTocou = useRef(false);
   useEffect(() => { infoRef.current = info; }, [info]);
 
   useEffect(() => {
@@ -59,7 +60,8 @@ export default function Serie() {
       setPos(po); setVis(vi);
       const alvo = proximoAssistir(x, po, vi);
       setTemp(alvo.temp);
-      if (p.tocar === '1') abrirEp(x, alvo.temp, alvo.idx);
+      // abre o episódio sozinho só uma vez (a lista recarrega e roda isto de novo: abria dois players)
+      if (p.tocar === '1' && !jaTocou.current) { jaTocou.current = true; abrirEp(x, alvo.temp, alvo.idx); }
     }).catch((e) => setErro(e.message));
     meta('tv', p.nome).then((t) => t.found && setTm({ nota: t.rating, fundo: t.backdrop, ano: t.year, genero: t.genres, sinopse: t.overview, trailer: t.trailer }));
   }, [lista, p.id]); // eslint-disable-line react-hooks/exhaustive-deps

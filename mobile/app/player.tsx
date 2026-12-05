@@ -7,7 +7,7 @@ import * as Brightness from 'expo-brightness';
 import { getVolume, setVolume } from 'react-native-volume-manager';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as NavigationBar from 'expo-navigation-bar';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
@@ -32,6 +32,9 @@ const tempo = (s: number) => { s = Math.max(0, Math.floor(s)); const h = Math.fl
 // toca do arquivo baixado quando existe (funciona sem internet); nome/capa vão para a notificação
 const fonte = (f?: Faixa): VideoSource => (f ? { uri: arquivoDe(f.url) || f.url, metadata: { title: f.titulo, artist: f.sub, artwork: f.img || f.item.img || undefined } } : null);
 const restamTxt = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `Restam ${m} min` : `Restam ${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}min`; };
+
+// só um player grande por vez: se outro abrir por cima, este solta o vídeo (evita áudio duplicado)
+let ativo = 0;
 
 export default function Player() {
   const { lista } = useApp();
@@ -81,6 +84,16 @@ export default function Player() {
     p.play();
   });
   const live = faixa?.tipo === 'live';
+  const meuId = useRef(0);
+  useEffect(() => {
+    const id = ++ativo; meuId.current = id;
+    const t = setInterval(() => {
+      if (ativo !== id && !saindo.current) { saindo.current = true; try { player.pause(); player.replace(null); } catch { /* ok */ } }
+    }, 500);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // voltou para este player depois de outro ter aberto por cima: ele já soltou o vídeo, então sai também
+  useFocusEffect(useCallback(() => { if (ativo !== meuId.current && meuId.current) router.back(); }, []));
 
   // tela cheia de verdade: sem barra de status e sem barra de navegação do Android
   useEffect(() => {
