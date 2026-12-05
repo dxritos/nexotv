@@ -16,7 +16,7 @@ export async function onRequestGet({ request, env, ctx }) {
   if (a.error) return a.error;
   if (!env.SUBDL_KEY) return fail('Legendas ainda não configuradas no site.', 503);
   const s = Math.max(0, Number(q.get('s')) || 0), e = Math.max(0, Number(q.get('e')) || 0);
-  if (q.get('baixar')) return baixar(q.get('baixar'), s, e, q.get('formato') === 'json' ? 'json' : 'vtt', ctx);
+  if (q.get('baixar')) return baixar(env, q.get('baixar'), s, e, q.get('formato') === 'json' ? 'json' : 'vtt', ctx);
   return buscar(env, q.get('type') === 'tv' ? 'tv' : 'movie', q.get('title') || '', s, e, ctx);
 }
 
@@ -62,10 +62,10 @@ async function buscar(env, type, titulo, s, e, ctx) {
     if (itens.length) break;
     // achou legenda mas o filtro descartou: mostra um exemplo (para ajustar o filtro)
     const ex = (Array.isArray(j?.subtitles) ? j.subtitles : []).find(ehPt);
-    if (ex) diag.push('ex: ' + JSON.stringify({ url: ex.url, lang: ex.lang, language: ex.language, season: ex.season, episode: ex.episode, from: ex.episode_from, end: ex.episode_end, full: ex.full_season }).slice(0, 220));
+    if (ex) diag.push('ex: ' + JSON.stringify({ lang: ex.lang, language: ex.language, season: ex.season, episode: ex.episode, from: ex.episode_from, end: ex.episode_end, full: ex.full_season }).slice(0, 220));
   }
   if (!itens.length && erroRede && diag.every((x) => x === 'sem resposta')) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
-  const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ') });
+  const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ').replace(/api_key=[^&"\s]*/gi, 'api_key=***') });
   if (itens.length) guardar(ctx, k, resp, BUSCA_TTL); // resultado vazio não fica guardado
   return resp;
 }
@@ -75,7 +75,7 @@ function filtrar(lista, type, e) {
   const vistos = new Set();
   return (Array.isArray(lista) ? lista : [])
     .filter((x) => x && x.url && ehPt(x))
-    .map((x) => ({ ...x, url: '/' + String(x.url).replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+/, '') }))
+    .map((x) => ({ ...x, url: '/' + String(x.url).replace(/^https?:\/\/[^/]+/i, '').replace(/[?#].*$/, '').replace(/^\/+/, '') })) // sem a query (o SubDL põe a chave nela)
     .filter((x) => /^\/subtitle\/[\w.\-]+$/i.test(x.url))
     // série: aceita o episódio certo ou o pacote da temporada
     .filter((x) => type !== 'tv' || !e || !Number(x.episode) || Number(x.episode) === e || (Number(x.episode_from) <= e && e <= Number(x.episode_end)))
@@ -86,14 +86,14 @@ function filtrar(lista, type, e) {
 }
 
 // ---------- download: zip -> .srt -> WebVTT/JSON ----------
-async function baixar(id, s, e, formato, ctx) {
+async function baixar(env, id, s, e, formato, ctx) {
   if (!/^\/subtitle\/[\w.\-]+$/i.test(id)) return fail('Legenda inválida.');
   const k = `a1|${id}|${s}|${e}|${formato}`;
   const c = await doCache(k);
   if (c) return semCache(c);
   let bytes;
   try {
-    const r = await fetch(DL + id, { signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`${DL}${id}?api_key=${encodeURIComponent(env.SUBDL_KEY)}`, { signal: AbortSignal.timeout(15000) });
     if (!r.ok) return fail('Não deu para baixar essa legenda. Escolha outra.', 502);
     bytes = new Uint8Array(await r.arrayBuffer());
   } catch { return fail('Não deu para baixar essa legenda. Escolha outra.', 502); }
