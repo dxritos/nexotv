@@ -60,6 +60,9 @@ async function buscar(env, type, titulo, s, e, ctx) {
     } catch { erroRede = true; diag.push('sem resposta'); continue; }
     itens = filtrar(j?.subtitles, type, e);
     if (itens.length) break;
+    // achou legenda mas o filtro descartou: mostra um exemplo (para ajustar o filtro)
+    const ex = (Array.isArray(j?.subtitles) ? j.subtitles : []).find(ehPt);
+    if (ex) diag.push('ex: ' + JSON.stringify({ url: ex.url, lang: ex.lang, language: ex.language, season: ex.season, episode: ex.episode, from: ex.episode_from, end: ex.episode_end, full: ex.full_season }).slice(0, 220));
   }
   if (!itens.length && erroRede && diag.every((x) => x === 'sem resposta')) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
   const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ') });
@@ -71,8 +74,8 @@ const ehPt = (x) => /portug|^pt|br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x
 function filtrar(lista, type, e) {
   const vistos = new Set();
   return (Array.isArray(lista) ? lista : [])
-    .filter((x) => x && typeof x.url === 'string' && ehPt(x))
-    .map((x) => ({ ...x, url: x.url.replace(/^https?:\/\/[^/]+/i, '') }))
+    .filter((x) => x && x.url && ehPt(x))
+    .map((x) => ({ ...x, url: '/' + String(x.url).replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+/, '') }))
     .filter((x) => /^\/subtitle\/[\w.\-]+$/i.test(x.url))
     // série: aceita o episódio certo ou o pacote da temporada
     .filter((x) => type !== 'tv' || !e || !Number(x.episode) || Number(x.episode) === e || (Number(x.episode_from) <= e && e <= Number(x.episode_end)))
