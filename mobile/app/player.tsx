@@ -23,7 +23,7 @@ import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/lib/fila';
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
-import { baixarLegenda, buscarLegendas, escolhaDe, falaEm, gravarEscolha, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
 const TENTATIVAS = 5;
@@ -48,12 +48,14 @@ export default function Player() {
   const [arrasto, setArrasto] = useState<number | null>(null);
   const [ajuste, setAjuste] = useState(0);
   const [aviso, setAviso] = useState('');
-  const [painel, setPainel] = useState<'' | 'lista' | 'legendas'>('');
+  const [painel, setPainel] = useState<'' | 'lista' | 'legendas' | 'sinc'>('');
   // legenda da internet (SubDL): falas, ajuste de sincronia e resultados da busca
   const [legExt, setLegExt] = useState<{ id: string; nome: string; cues: Cue[] } | null>(null);
-  const [atraso, setAtraso] = useState(0);
+  const [atraso, setAtraso] = useState(0); // tempo do vídeo = escala × tempo da legenda + atraso
+  const [escala, setEscala] = useState(1);
+  const pontoSinc = useRef<{ c: number; v: number } | null>(null);
   const [fala, setFala] = useState('');
-  const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string }>({ st: '', itens: [] });
+  const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -130,12 +132,12 @@ export default function Player() {
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
       setAbertura(faixa.tipo === 'episode' && faixa.serieId ? await fimAbertura(faixa.serieId) : 0);
     })();
-    setLegExt(null); setFala(''); setAtraso(0); setBusca({ st: '', itens: [] });
+    setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
       escolhaDe(f.url).then(async (e) => {
         if (!e) return;
-        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.escala || 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
     if (iniciado.current) { player.replace(fonte(faixa)); player.play(); }
@@ -210,15 +212,20 @@ export default function Player() {
   // fala da legenda da internet no tempo do vídeo (5x por segundo)
   useEffect(() => {
     if (!legExt) { setFala(''); return; }
-    const id = setInterval(() => { const t = falaEm(legExt.cues, (player.currentTime || 0) - atraso); setFala((x) => (x === t ? x : t)); }, 200);
+    const id = setInterval(() => { const t = falaEm(legExt.cues, ((player.currentTime || 0) - atraso) / escala); setFala((x) => (x === t ? x : t)); }, 200);
     return () => clearInterval(id);
-  }, [legExt, atraso, player]);
+  }, [legExt, atraso, escala, player]);
 
   async function procurarLegendas() {
     if (!faixa) return;
     setBusca({ st: 'buscando', itens: [] });
     try { const r = await buscarLegendas(faixa); setBusca({ st: 'ok', itens: r.itens, diag: r.diag }); }
     catch (e: any) { setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
+  }
+  function aplicarLegenda(f: NonNullable<typeof faixa>, o: OpcaoLegenda, cues: Cue[], esc: number) {
+    player.subtitleTrack = null;
+    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0); setEscala(esc); pontoSinc.current = null;
+    gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0, escala: esc });
   }
   async function usarLegenda(o: OpcaoLegenda) {
     if (!faixa) return;
@@ -227,12 +234,39 @@ export default function Player() {
     try {
       const cues = await baixarLegenda(f, o.id);
       if (atual()?.url !== f.url) return;
-      player.subtitleTrack = null;
-      setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0);
-      gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0 });
+      aplicarLegenda(f, o, cues, encaixe(cues, player.duration || 0).escala); // corrige 25/23,976 quadros sozinho
       setPainel(''); avisar('Legenda ativada');
     } catch (e: any) { avisar(e?.message || 'Não deu para baixar essa legenda'); }
     finally { setBusca((b) => ({ ...b, baixando: undefined })); }
+  }
+  // automático: baixa as melhores candidatas e fica com a que encaixa na duração do episódio
+  async function ativarAuto() {
+    if (!faixa) return;
+    const f = faixa;
+    setBusca({ st: 'buscando', itens: [], passo: 'Procurando legendas…' });
+    let r: { itens: OpcaoLegenda[]; diag?: string };
+    try { r = await buscarLegendas(f); } catch (e: any) { return setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
+    if (!r.itens.length) return setBusca({ st: 'ok', itens: [], diag: r.diag });
+    const cands = r.itens.slice(0, 6);
+    let melhor: { o: OpcaoLegenda; cues: Cue[]; nota: number; escala: number } | null = null;
+    let feitos = 0;
+    const testar = async (o: OpcaoLegenda) => {
+      try {
+        const cues = await baixarLegenda(f, o.id);
+        const e = encaixe(cues, player.duration || 0);
+        if (cues.length && (!melhor || e.nota < melhor.nota)) melhor = { o, cues, ...e };
+      } catch { /* pula esta */ }
+      feitos += 1;
+      if (atual()?.url === f.url) setBusca((b) => ({ ...b, passo: `Escolhendo a melhor versão (${feitos} de ${cands.length})…` }));
+    };
+    for (let i = 0; i < cands.length; i += 3) await Promise.all(cands.slice(i, i + 3).map(testar)); // 3 por vez
+    if (atual()?.url !== f.url) return;
+    setBusca({ st: 'ok', itens: r.itens });
+    const m = melhor as { o: OpcaoLegenda; cues: Cue[]; nota: number; escala: number } | null;
+    if (!m) return avisar('Não deu para baixar as legendas agora');
+    aplicarLegenda(f, m.o, m.cues, m.escala);
+    setPainel('');
+    avisar(m.nota > 100 ? 'Legenda ativada, mas nenhuma versão encaixou certinho. Se precisar, use Sincronizar pela fala.' : 'Legenda ativada');
   }
   function legendaEmbutida(t: any | null) {
     player.subtitleTrack = t;
@@ -242,8 +276,32 @@ export default function Player() {
   function ajustarAtraso(d: number) {
     const n = Math.round((atraso + d) * 10) / 10;
     setAtraso(n);
-    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n });
+    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala });
   }
+  // sincronizar pela fala: você toca na fala que acabou de ouvir.
+  // 1 toque acerta o atraso; um 2º toque bem mais adiante (5+ min) corrige também a velocidade (legenda que escorrega)
+  function sincronizarCom(c: number) {
+    if (!legExt || !faixa) return;
+    const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
+    const p0 = pontoSinc.current;
+    let a = escala, b = v - escala * c;
+    if (p0 && Math.abs(v - p0.v) > 300 && Math.abs(c - p0.c) > 60) {
+      const na = (v - p0.v) / (c - p0.c);
+      if (na > 0.9 && na < 1.1) { a = na; b = v - a * c; }
+    }
+    pontoSinc.current = { c, v };
+    setEscala(a); setAtraso(Math.round(b * 100) / 100);
+    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: Math.round(b * 100) / 100, escala: a });
+    setPainel(''); avisar(p0 && a !== escala ? 'Sincronizado (velocidade corrigida)' : 'Sincronizado');
+  }
+  // fala que a legenda acha que é agora: a lista de sincronia abre nela
+  const idxAgora = () => {
+    if (!legExt) return 0;
+    const t = ((player.currentTime || 0) - atraso) / escala;
+    let i = legExt.cues.findIndex((x) => x[0] >= t);
+    if (i < 0) i = legExt.cues.length - 1;
+    return Math.max(0, i - 4);
+  };
 
   function sair() {
     if (lista && faixa && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
@@ -490,22 +548,37 @@ export default function Player() {
               {legExt ? (
                 <>
                   {busca.st !== 'ok' ? <Opcao txt={legExt.nome} on onPress={() => {}} /> : null}
-                  <Text style={s.painelVazio}>Fora de sincronia? Ajuste aqui:</Text>
+                  <Pressable style={s.buscarBtn} onPress={() => setPainel('sinc')}>
+                    <Ionicons name="pulse" size={15} color="#FFF" />
+                    <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
+                  </Pressable>
+                  <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala que você acabou de ouvir. Se escorregar com o tempo, faça de novo mais adiante no episódio. Ajuste fino:</Text>
                   <View style={s.sinc}>
                     <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(-0.5)}><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
-                    <Text style={s.sincVal}>{atraso === 0 ? 'Sem ajuste' : `${atraso > 0 ? '+' : '−'}${String(Math.abs(atraso)).replace('.', ',')} s`}</Text>
+                    <Text style={s.sincVal}>{atraso === 0 && escala === 1 ? 'Sem ajuste' : 'Ajustada'}</Text>
                     <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(0.5)}><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
                   </View>
-                  <Text style={s.painelVazio}>Use "+" se a legenda aparece antes da fala e "−" se aparece depois.</Text>
+                  <Text style={s.painelVazio}>"+" se a legenda aparece antes da fala, "−" se aparece depois.</Text>
                 </>
               ) : null}
               {busca.st === '' ? (
-                <Pressable style={s.buscarBtn} onPress={procurarLegendas}>
-                  <Ionicons name="search" size={15} color="#FFF" />
-                  <Text style={s.buscarTxt}>{legExt ? 'Trocar legenda' : 'Buscar legenda em português'}</Text>
-                </Pressable>
+                legExt ? (
+                  <Pressable style={[s.buscarBtn, { backgroundColor: COR.superficie2 }]} onPress={procurarLegendas}>
+                    <Ionicons name="list" size={15} color="#FFF" />
+                    <Text style={s.buscarTxt}>Ver outras versões</Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <Pressable style={s.buscarBtn} onPress={ativarAuto}>
+                      <Ionicons name="sparkles" size={15} color="#FFF" />
+                      <Text style={s.buscarTxt}>Ativar legenda em português</Text>
+                    </Pressable>
+                    <Text style={s.painelVazio}>Escolhe sozinha a versão que encaixa neste {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+                    <Pressable onPress={procurarLegendas} hitSlop={8}><Text style={[s.painelVazio, { color: COR.roxoClaro, marginTop: 10 }]}>Prefiro escolher a versão</Text></Pressable>
+                  </>
+                )
               ) : busca.st === 'buscando' ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>Procurando…</Text></View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>{busca.passo || 'Procurando…'}</Text></View>
               ) : busca.st === 'erro' ? (
                 <>
                   <Text style={s.painelVazio}>{busca.erro}</Text>
@@ -532,6 +605,28 @@ export default function Player() {
                 </>
               )}
             </ScrollView>
+          </Pressable>
+        </Pressable>
+      ) : null}
+
+      {painel === 'sinc' && legExt ? (
+        <Pressable style={s.veu} onPress={() => setPainel('')}>
+          <Pressable style={[s.painel, { right: 0, width: 360 }]} onPress={() => {}}>
+            <Text style={s.painelTit}>Sincronizar</Text>
+            <Text style={s.painelVazio}>Deixe o vídeo rodando. Quando ouvir uma fala, toque nela aqui.</Text>
+            <FlatList
+              data={legExt.cues}
+              keyExtractor={(_, i) => String(i)}
+              initialScrollIndex={idxAgora()}
+              getItemLayout={(_, i) => ({ length: 58, offset: 58 * i, index: i })}
+              contentContainerStyle={{ gap: 0, paddingTop: 10, paddingBottom: 30 }}
+              renderItem={({ item: c }) => (
+                <Pressable onPress={() => sincronizarCom(c[0])} style={s.falaLinha}>
+                  <Text style={s.falaTempo}>{tempo(c[0])}</Text>
+                  <Text style={s.falaTxt} numberOfLines={2}>{c[2].replace(/\n/g, ' ')}</Text>
+                </Pressable>
+              )}
+            />
           </Pressable>
         </Pressable>
       ) : null}
@@ -638,6 +733,9 @@ const s = StyleSheet.create({
   legOp: { minHeight: 48, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: 'transparent' },
   legOpTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
   legOpSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
+  falaLinha: { height: 52, marginBottom: 6, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2 },
+  falaTempo: { width: 44, fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado },
+  falaTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
   linha: { height: 42, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2 },
   linhaNum: { width: 26, fontFamily: FONTE.titulo, fontSize: 10.5, color: COR.apagado, textAlign: 'center' },
   linhaTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },

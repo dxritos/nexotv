@@ -6,7 +6,7 @@ import { SITE } from './site';
 
 export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean };
 export type Cue = [number, number, string];
-export type Escolha = { id: string; nome: string; atraso: number };
+export type Escolha = { id: string; nome: string; atraso: number; escala?: number };
 
 async function get(caminho: string) {
   const a = await aparelho();
@@ -49,4 +49,20 @@ export async function gravarEscolha(url: string, e: Escolha | null) {
   const chaves = Object.keys(m).sort((a, b) => m[b].at - m[a].at);
   for (const k of chaves.slice(300)) delete m[k];
   await AsyncStorage.setItem(CHAVE, JSON.stringify(m)).catch(() => {});
+}
+
+// Quanto a legenda "encaixa" no vídeo: compara o fim da última fala com a duração do episódio
+// (o fim fica antes dos créditos). Testa também a legenda feita para 25 quadros/s num vídeo de 23,976.
+// Menor nota = melhor. Acima de 100 = não encaixou bem.
+export function encaixe(cues: Cue[], dur: number): { nota: number; escala: number } {
+  if (!cues.length || !(dur > 120)) return { nota: 50, escala: 1 };
+  const fim = cues[cues.length - 1][1];
+  let melhor = { nota: Infinity, escala: 1 };
+  for (const a of [1, 23.976 / 25]) { // (a conversão contrária dá falso positivo em episódio com créditos longos)
+    const sobra = dur - fim * a; // créditos/sobra no fim (s)
+    let nota = sobra < -5 ? 1000 - sobra : sobra > Math.max(300, dur * 0.12) ? 200 + sobra / 10 : sobra * 0.1;
+    if (a !== 1) nota += 15; // na dúvida, sem conversão
+    if (nota < melhor.nota) melhor = { nota, escala: a };
+  }
+  return melhor;
 }
