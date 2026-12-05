@@ -35,41 +35,56 @@ const semCache = (r) => { const h = new Headers(r.headers); h.set('cache-control
 async function buscar(env, type, titulo, s, e, ctx) {
   const { title, year } = cleanTitle(titulo);
   if (title.length < 2) return fail('Título inválido.');
-  const k = `b2|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
+  const k = `b3|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
   const c = await doCache(k);
   if (c) return semCache(c);
 
   let tmdb = 0;
   try { tmdb = await tmdbId(env, type, title, year); } catch { /* busca pelo nome */ }
-  const p = new URLSearchParams({ api_key: env.SUBDL_KEY, languages: LANGS, subs_per_page: '30', type });
-  if (tmdb) p.set('tmdb_id', String(tmdb)); else p.set('film_name', title);
-  if (year && !tmdb) p.set('year', year);
-  if (type === 'tv' && s) p.set('season_number', String(s));
-  if (type === 'tv' && e) p.set('episode_number', String(e));
-  let j;
-  try {
-    const r = await fetch(`${API}?${p}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-    j = await r.json().catch(() => ({}));
-    if (!r.ok && !j?.subtitles) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
-  } catch { return fail('O site de legendas não respondeu agora. Tente de novo.', 502); }
+  const diag = [];
+  // várias tentativas, da mais exata para a mais aberta; para na primeira que achar legenda em português
+  const tentativas = [];
+  const base = { type, ...(tmdb ? { tmdb_id: String(tmdb) } : { film_name: title, ...(year ? { year } : {}) }) };
+  const ep = type === 'tv' && s ? { season_number: String(s), ...(e ? { episode_number: String(e) } : {}) } : {};
+  tentativas.push({ ...base, ...ep, languages: LANGS });
+  if (type === 'tv' && e) tentativas.push({ ...base, season_number: String(s), languages: LANGS }); // pacote da temporada
+  if (tmdb) tentativas.push({ type, film_name: title, ...ep, languages: LANGS });
+  tentativas.push({ ...base, ...ep }); // sem filtro de idioma: filtra aqui
+  let itens = [], erroRede = false;
+  for (const t of tentativas) {
+    let j;
+    try {
+      const r = await fetch(`${API}?${new URLSearchParams({ api_key: env.SUBDL_KEY, subs_per_page: '30', ...t })}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+      j = await r.json().catch(() => ({}));
+      diag.push(`${Object.keys(t).filter((x) => x !== 'type').join('+')}: ${r.status} ${j?.status === false ? 'erro ' + (j.error || j.message || '') : ''}${Array.isArray(j?.subtitles) ? j.subtitles.length + ' leg [' + [...new Set(j.subtitles.map((x) => x.lang || x.language))].slice(0, 6).join(',') + ']' : 'sem lista'}`.slice(0, 160));
+    } catch { erroRede = true; diag.push('sem resposta'); continue; }
+    itens = filtrar(j?.subtitles, type, e);
+    if (itens.length) break;
+  }
+  if (!itens.length && erroRede && diag.every((x) => x === 'sem resposta')) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
+  const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ') });
+  if (itens.length) guardar(ctx, k, resp, BUSCA_TTL); // resultado vazio não fica guardado
+  return resp;
+}
 
+const ehPt = (x) => /portug|^pt|br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x.language || ''}`);
+function filtrar(lista, type, e) {
   const vistos = new Set();
-  const itens = (Array.isArray(j?.subtitles) ? j.subtitles : [])
-    .filter((x) => x && typeof x.url === 'string' && /^\/subtitle\/[\w.-]+\.zip$/i.test(x.url))
+  return (Array.isArray(lista) ? lista : [])
+    .filter((x) => x && typeof x.url === 'string' && ehPt(x))
+    .map((x) => ({ ...x, url: x.url.replace(/^https?:\/\/[^/]+/i, '') }))
+    .filter((x) => /^\/subtitle\/[\w.\-]+$/i.test(x.url))
     // série: aceita o episódio certo ou o pacote da temporada
     .filter((x) => type !== 'tv' || !e || !Number(x.episode) || Number(x.episode) === e || (Number(x.episode_from) <= e && e <= Number(x.episode_end)))
-    .map((x) => ({ id: x.url, nome: String(x.release_name || x.name || 'Legenda').slice(0, 120), lang: /br/i.test(`${x.lang} ${x.language}`) ? 'pt-BR' : 'pt', pacote: !!x.full_season }))
+    .map((x) => ({ id: x.url, nome: String(x.release_name || x.name || 'Legenda').slice(0, 120), lang: /br|brazil/i.test(`${x.lang} ${x.language}`) ? 'pt-BR' : 'pt', pacote: !!x.full_season }))
     .filter((x) => (vistos.has(x.id) ? false : vistos.add(x.id)))
     .sort((x, y) => (x.lang === y.lang ? Number(x.pacote) - Number(y.pacote) : x.lang === 'pt-BR' ? -1 : 1))
     .slice(0, 12);
-  const resp = json({ itens, tmdb });
-  guardar(ctx, k, resp, BUSCA_TTL);
-  return resp;
 }
 
 // ---------- download: zip -> .srt -> WebVTT/JSON ----------
 async function baixar(id, s, e, formato, ctx) {
-  if (!/^\/subtitle\/[\w.-]+\.zip$/i.test(id)) return fail('Legenda inválida.');
+  if (!/^\/subtitle\/[\w.\-]+$/i.test(id)) return fail('Legenda inválida.');
   const k = `a1|${id}|${s}|${e}|${formato}`;
   const c = await doCache(k);
   if (c) return semCache(c);

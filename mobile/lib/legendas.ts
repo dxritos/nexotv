@@ -19,8 +19,9 @@ async function get(caminho: string) {
 }
 const params = (f: Faixa) => `type=${f.tipo === 'episode' ? 'tv' : 'movie'}&title=${encodeURIComponent(f.titulo)}&s=${encodeURIComponent(f.temporada || '')}&e=${encodeURIComponent(f.episodio || '')}`;
 
-export async function buscarLegendas(f: Faixa): Promise<OpcaoLegenda[]> {
-  return (await get(params(f))).itens || [];
+export async function buscarLegendas(f: Faixa): Promise<{ itens: OpcaoLegenda[]; diag?: string }> {
+  const j = await get(params(f));
+  return { itens: j.itens || [], diag: j.diag };
 }
 export async function baixarLegenda(f: Faixa, id: string): Promise<Cue[]> {
   const j = await get(`baixar=${encodeURIComponent(id)}&formato=json&${params(f)}`);

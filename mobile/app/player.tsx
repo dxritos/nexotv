@@ -50,7 +50,7 @@ export default function Player() {
   const [legExt, setLegExt] = useState<{ id: string; nome: string; cues: Cue[] } | null>(null);
   const [atraso, setAtraso] = useState(0);
   const [fala, setFala] = useState('');
-  const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string }>({ st: '', itens: [] });
+  const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -204,7 +204,7 @@ export default function Player() {
   async function procurarLegendas() {
     if (!faixa) return;
     setBusca({ st: 'buscando', itens: [] });
-    try { const itens = await buscarLegendas(faixa); setBusca({ st: 'ok', itens }); }
+    try { const r = await buscarLegendas(faixa); setBusca({ st: 'ok', itens: r.itens, diag: r.diag }); }
     catch (e: any) { setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
   }
   async function usarLegenda(o: OpcaoLegenda) {
@@ -499,7 +499,11 @@ export default function Player() {
                   <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Tentar de novo</Text></Pressable>
                 </>
               ) : !busca.itens.length ? (
-                <Text style={s.painelVazio}>Nenhuma legenda em português encontrada para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+                <>
+                  <Text style={s.painelVazio}>Nenhuma legenda em português encontrada para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+                  {busca.diag ? <Text style={[s.painelVazio, { fontSize: 9.5, opacity: 0.7 }]} selectable>{busca.diag}</Text> : null}
+                  <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Buscar de novo</Text></Pressable>
+                </>
               ) : (
                 <>
                   <Text style={s.painelVazio}>Escolha a versão. Se ficar fora de sincronia, tente outra ou ajuste.</Text>
