@@ -137,7 +137,8 @@ export default function Player() {
       const f = faixa;
       escolhaDe(f.url).then(async (e) => {
         if (!e) return;
-        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.escala || 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+        // escolhas antigas (sem v: 2) vinham com velocidade errada da regra anterior: volta para 1
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
     if (iniciado.current) { player.replace(fonte(faixa)); player.play(); }
@@ -284,7 +285,8 @@ export default function Player() {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
     const p0 = pontoSinc.current;
-    let a = escala, b = v - escala * c;
+    // 1 toque: só o atraso, sem mudar a velocidade (uma velocidade errada faz escorregar ao avançar)
+    let a = 1, b = v - c;
     if (p0 && Math.abs(v - p0.v) > 300 && Math.abs(c - p0.c) > 60) {
       const na = (v - p0.v) / (c - p0.c);
       if (na > 0.9 && na < 1.1) { a = na; b = v - a * c; }
