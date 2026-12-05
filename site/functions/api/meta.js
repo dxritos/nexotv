@@ -80,6 +80,15 @@ function pick(results, title, year, type) {
   return score >= (year ? 0.6 : 0.75) ? best : null;
 }
 
+// Só o código do TMDB (usado pela busca de legendas)
+export async function tmdbId(env, type, title, year) {
+  if (!env.TMDB_KEY) return 0;
+  const yearKey = type === 'movie' ? 'year' : 'first_air_date_year';
+  let s = await tmdb(env, `/search/${type}`, { query: title, language: 'pt-BR', [yearKey]: year, include_adult: 'false' });
+  if ((!s.results || !s.results.length) && year) s = await tmdb(env, `/search/${type}`, { query: title, language: 'pt-BR', include_adult: 'false' });
+  return pick(s.results, title, year, type)?.id || 0;
+}
+
 async function lookup(env, type, title, year) {
   const yearKey = type === 'movie' ? 'year' : 'first_air_date_year';
   let s = await tmdb(env, `/search/${type}`, { query: title, language: 'pt-BR', [yearKey]: year, include_adult: 'false' });

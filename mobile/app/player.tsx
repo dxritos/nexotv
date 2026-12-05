@@ -23,6 +23,7 @@ import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/lib/fila';
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
+import { baixarLegenda, buscarLegendas, escolhaDe, falaEm, gravarEscolha, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
 const TENTATIVAS = 5;
@@ -44,7 +45,12 @@ export default function Player() {
   const [arrasto, setArrasto] = useState<number | null>(null);
   const [ajuste, setAjuste] = useState(0);
   const [aviso, setAviso] = useState('');
-  const [painel, setPainel] = useState<'' | 'lista'>('');
+  const [painel, setPainel] = useState<'' | 'lista' | 'legendas'>('');
+  // legenda da internet (SubDL): falas, ajuste de sincronia e resultados da busca
+  const [legExt, setLegExt] = useState<{ id: string; nome: string; cues: Cue[] } | null>(null);
+  const [atraso, setAtraso] = useState(0);
+  const [fala, setFala] = useState('');
+  const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -52,6 +58,7 @@ export default function Player() {
   const [vel, setVel] = useState(1);
   const [abertura, setAbertura] = useState(0); // fim da abertura aprendido para esta série (0 = não sabe)
   const trilhasOk = useRef('');
+  const legExtRef = useRef(false);
   const saindo = useRef(false); // minimizou/saiu: não tenta reconectar
   const [, setTick] = useState(0);
   const tentativas = useRef(0);
@@ -110,6 +117,14 @@ export default function Player() {
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
       setAbertura(faixa.tipo === 'episode' && faixa.serieId ? await fimAbertura(faixa.serieId) : 0);
     })();
+    setLegExt(null); setFala(''); setAtraso(0); setBusca({ st: '', itens: [] });
+    if (faixa.tipo !== 'live') {
+      const f = faixa;
+      escolhaDe(f.url).then(async (e) => {
+        if (!e) return;
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+      });
+    }
     if (iniciado.current) { player.replace(fonte(faixa)); player.play(); }
     iniciado.current = true;
     mostrarUi();
@@ -178,6 +193,45 @@ export default function Player() {
     return () => clearInterval(id);
   }, [player, faixa, lista, live]);
 
+  legExtRef.current = !!legExt;
+  // fala da legenda da internet no tempo do vídeo (5x por segundo)
+  useEffect(() => {
+    if (!legExt) { setFala(''); return; }
+    const id = setInterval(() => { const t = falaEm(legExt.cues, (player.currentTime || 0) - atraso); setFala((x) => (x === t ? x : t)); }, 200);
+    return () => clearInterval(id);
+  }, [legExt, atraso, player]);
+
+  async function procurarLegendas() {
+    if (!faixa) return;
+    setBusca({ st: 'buscando', itens: [] });
+    try { const itens = await buscarLegendas(faixa); setBusca({ st: 'ok', itens }); }
+    catch (e: any) { setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
+  }
+  async function usarLegenda(o: OpcaoLegenda) {
+    if (!faixa) return;
+    const f = faixa;
+    setBusca((b) => ({ ...b, baixando: o.id }));
+    try {
+      const cues = await baixarLegenda(f, o.id);
+      if (atual()?.url !== f.url) return;
+      player.subtitleTrack = null;
+      setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0);
+      gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0 });
+      setPainel(''); avisar('Legenda ativada');
+    } catch (e: any) { avisar(e?.message || 'Não deu para baixar essa legenda'); }
+    finally { setBusca((b) => ({ ...b, baixando: undefined })); }
+  }
+  function legendaEmbutida(t: any | null) {
+    player.subtitleTrack = t;
+    if (legExt && faixa) { setLegExt(null); gravarEscolha(faixa.url, null); }
+    setTick((x) => x + 1);
+  }
+  function ajustarAtraso(d: number) {
+    const n = Math.round((atraso + d) * 10) / 10;
+    setAtraso(n);
+    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n });
+  }
+
   function sair() {
     if (lista && faixa && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
     status('home', null);
@@ -201,7 +255,7 @@ export default function Player() {
       const alvo = p.audio === 'pt' ? audios.find(ehPt) : audios.find((t) => !ehPt(t));
       if (alvo) { player.audioTrack = alvo; audioPt = ehPt(alvo); }
     }
-    const legPt = legs.find(ehPt);
+    const legPt = legExtRef.current ? undefined : legs.find(ehPt);
     if (p.legenda === 'pt' && legPt) player.subtitleTrack = legPt;
     else if (p.legenda === 'auto' && legPt && !audioPt) player.subtitleTrack = legPt;
     else if (p.legenda === 'off') player.subtitleTrack = null;
@@ -304,6 +358,12 @@ export default function Player() {
         </View>
       ) : null}
 
+      {fala && !pip ? (
+        <View pointerEvents="none" style={[s.legenda, { bottom: ui ? 118 : 26 }]}>
+          <Text style={[s.legendaTxt, { fontSize: larg > 700 ? 19 : 16 }]}>{fala}</Text>
+        </View>
+      ) : null}
+
       {carregando && !msg ? <View style={s.centro} pointerEvents="none"><ActivityIndicator size="large" color="#FFF" /></View> : null}
       {msg ? <View style={[s.centro, { justifyContent: 'flex-start', paddingTop: 72 }]} pointerEvents="none"><Text style={s.msg}>{msg}</Text></View> : null}
       {aviso ? <View style={s.centro} pointerEvents="none"><Text style={s.aviso}>{aviso}</Text></View> : null}
@@ -370,6 +430,7 @@ export default function Player() {
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pilula icone="expand" txt="Tela" onPress={trocarAjuste} />
                     <Pilula icone="speedometer-outline" txt={`${String(vel).replace('.', ',')}×`} onPress={trocarVel} />
+                    <Pilula icone="text" txt="Legendas" onPress={() => { setPainel('legendas'); mostrarUi(true); }} />
                     {faixa?.tipo === 'episode' ? <Pilula icone="list" txt="Episódios" onPress={() => { setPainel('lista'); mostrarUi(true); }} /> : null}
                   </View>
                   {faixa?.tipo === 'episode' && prox ? <Pilula icone="play-skip-forward" txt="Próximo episódio" direita onPress={() => setFaixa(avancar(1))} /> : null}
@@ -399,6 +460,64 @@ export default function Player() {
         </View>
       ) : null}
 
+
+      {painel === 'legendas' ? (
+        <Pressable style={s.veu} onPress={() => setPainel('')}>
+          <Pressable style={[s.painel, { right: 0, width: 330 }]} onPress={() => {}}>
+            <Text style={s.painelTit}>Legendas</Text>
+            <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
+              <Text style={s.painelRot}>NO VÍDEO</Text>
+              <Opcao txt="Desligada" on={!legExt && !player.subtitleTrack} onPress={() => legendaEmbutida(null)} />
+              {((player.availableSubtitleTracks || []) as any[]).map((t, i) => (
+                <Opcao key={i} txt={t.label || t.language || `Legenda ${i + 1}`} on={!legExt && player.subtitleTrack?.id === t.id && player.subtitleTrack?.label === t.label} onPress={() => legendaEmbutida(t)} />
+              ))}
+              {!((player.availableSubtitleTracks || []) as any[]).length ? <Text style={s.painelVazio}>Este vídeo não traz legendas próprias.</Text> : null}
+
+              <Text style={s.painelRot}>DA INTERNET · PORTUGUÊS</Text>
+              {legExt ? (
+                <>
+                  {busca.st !== 'ok' ? <Opcao txt={legExt.nome} on onPress={() => {}} /> : null}
+                  <Text style={s.painelVazio}>Fora de sincronia? Ajuste aqui:</Text>
+                  <View style={s.sinc}>
+                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(-0.5)}><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
+                    <Text style={s.sincVal}>{atraso === 0 ? 'Sem ajuste' : `${atraso > 0 ? '+' : '−'}${String(Math.abs(atraso)).replace('.', ',')} s`}</Text>
+                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(0.5)}><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
+                  </View>
+                  <Text style={s.painelVazio}>Use "+" se a legenda aparece antes da fala e "−" se aparece depois.</Text>
+                </>
+              ) : null}
+              {busca.st === '' ? (
+                <Pressable style={s.buscarBtn} onPress={procurarLegendas}>
+                  <Ionicons name="search" size={15} color="#FFF" />
+                  <Text style={s.buscarTxt}>{legExt ? 'Trocar legenda' : 'Buscar legenda em português'}</Text>
+                </Pressable>
+              ) : busca.st === 'buscando' ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>Procurando…</Text></View>
+              ) : busca.st === 'erro' ? (
+                <>
+                  <Text style={s.painelVazio}>{busca.erro}</Text>
+                  <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Tentar de novo</Text></Pressable>
+                </>
+              ) : !busca.itens.length ? (
+                <Text style={s.painelVazio}>Nenhuma legenda em português encontrada para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+              ) : (
+                <>
+                  <Text style={s.painelVazio}>Escolha a versão. Se ficar fora de sincronia, tente outra ou ajuste.</Text>
+                  {busca.itens.map((o) => (
+                    <Pressable key={o.id} onPress={() => usarLegenda(o)} disabled={!!busca.baixando} style={[s.legOp, legExt?.id === o.id && { borderColor: COR.roxo }]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.legOpTxt} numberOfLines={2}>{o.nome}</Text>
+                        <Text style={s.legOpSub}>{o.lang === 'pt-BR' ? 'Português (Brasil)' : 'Português'}{o.pacote ? ' · temporada completa' : ''}</Text>
+                      </View>
+                      {busca.baixando === o.id ? <ActivityIndicator color="#FFF" size="small" /> : legExt?.id === o.id ? <Ionicons name="checkmark" size={16} color="#FFF" /> : null}
+                    </Pressable>
+                  ))}
+                </>
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      ) : null}
 
       {painel === 'lista' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
@@ -491,6 +610,17 @@ const s = StyleSheet.create({
   painelVazio: { fontFamily: FONTE.texto, fontSize: 11.5, color: COR.mudo, marginTop: 6 },
   opcao: { height: 38, borderRadius: 11, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COR.superficie2, marginTop: 6 },
   opcaoTxt: { fontFamily: FONTE.texto, fontSize: 12.5, color: '#C9CED9' },
+  legenda: { position: 'absolute', left: 40, right: 40, alignItems: 'center' },
+  legendaTxt: { fontFamily: FONTE.textoForte, color: '#FFF', textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 6, overflow: 'hidden', textShadowColor: '#000', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
+  sinc: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  sincBtn: { height: 34, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COR.superficie2 },
+  sincBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
+  sincVal: { fontFamily: FONTE.textoForte, fontSize: 12.5, color: '#FFF' },
+  buscarBtn: { height: 40, borderRadius: 11, marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: COR.roxo },
+  buscarTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
+  legOp: { minHeight: 48, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: 'transparent' },
+  legOpTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
+  legOpSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
   linha: { height: 42, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2 },
   linhaNum: { width: 26, fontFamily: FONTE.titulo, fontSize: 10.5, color: COR.apagado, textAlign: 'center' },
   linhaTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },

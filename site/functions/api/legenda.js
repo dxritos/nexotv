@@ -1,0 +1,164 @@
+// GET /api/legenda?mac&key&type=tv|movie&title=&s=&e=           -> { itens: [{ id, nome, lang }] } (busca no SubDL, em português)
+// GET /api/legenda?mac&key&baixar=<id>&s=&e=&formato=json|vtt    -> legenda pronta (json: { cues: [[ini, fim, texto]] } ou WebVTT)
+// A chave do SubDL fica no segredo SUBDL_KEY (o app nunca vê). Tudo fica no cache da Cloudflare (não gasta o banco D1).
+import { json, fail, deviceAuth } from '../../src/lib.js';
+import { cleanTitle, tmdbId } from './meta.js';
+
+const API = 'https://api.subdl.com/api/v1/subtitles';
+const DL = 'https://dl.subdl.com';
+const LANGS = 'BR_PT,PT';
+const BUSCA_TTL = 3 * 86400;
+const ARQ_TTL = 30 * 86400;
+
+export async function onRequestGet({ request, env, ctx }) {
+  const q = new URL(request.url).searchParams;
+  const a = await deviceAuth(env, request, q.get('mac'), q.get('key') || '');
+  if (a.error) return a.error;
+  if (!env.SUBDL_KEY) return fail('Legendas ainda não configuradas no site.', 503);
+  const s = Math.max(0, Number(q.get('s')) || 0), e = Math.max(0, Number(q.get('e')) || 0);
+  if (q.get('baixar')) return baixar(q.get('baixar'), s, e, q.get('formato') === 'json' ? 'json' : 'vtt', ctx);
+  return buscar(env, q.get('type') === 'tv' ? 'tv' : 'movie', q.get('title') || '', s, e, ctx);
+}
+
+// ---------- cache da Cloudflare (por data center) ----------
+const chave = (k) => new Request('https://cache.nexotv/legenda/' + encodeURIComponent(k));
+async function doCache(k) { try { return await caches.default.match(chave(k)); } catch { return null; } }
+function guardar(ctx, k, resp, ttl) {
+  const c = resp.clone();
+  const h = new Headers(c.headers); h.set('cache-control', `public, max-age=${ttl}`);
+  const p = caches.default.put(chave(k), new Response(c.body, { status: 200, headers: h })).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(p);
+}
+const semCache = (r) => { const h = new Headers(r.headers); h.set('cache-control', 'no-store'); return new Response(r.body, { status: r.status, headers: h }); };
+
+// ---------- busca ----------
+async function buscar(env, type, titulo, s, e, ctx) {
+  const { title, year } = cleanTitle(titulo);
+  if (title.length < 2) return fail('Título inválido.');
+  const k = `b2|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
+  const c = await doCache(k);
+  if (c) return semCache(c);
+
+  let tmdb = 0;
+  try { tmdb = await tmdbId(env, type, title, year); } catch { /* busca pelo nome */ }
+  const p = new URLSearchParams({ api_key: env.SUBDL_KEY, languages: LANGS, subs_per_page: '30', type });
+  if (tmdb) p.set('tmdb_id', String(tmdb)); else p.set('film_name', title);
+  if (year && !tmdb) p.set('year', year);
+  if (type === 'tv' && s) p.set('season_number', String(s));
+  if (type === 'tv' && e) p.set('episode_number', String(e));
+  let j;
+  try {
+    const r = await fetch(`${API}?${p}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    j = await r.json().catch(() => ({}));
+    if (!r.ok && !j?.subtitles) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
+  } catch { return fail('O site de legendas não respondeu agora. Tente de novo.', 502); }
+
+  const vistos = new Set();
+  const itens = (Array.isArray(j?.subtitles) ? j.subtitles : [])
+    .filter((x) => x && typeof x.url === 'string' && /^\/subtitle\/[\w.-]+\.zip$/i.test(x.url))
+    // série: aceita o episódio certo ou o pacote da temporada
+    .filter((x) => type !== 'tv' || !e || !Number(x.episode) || Number(x.episode) === e || (Number(x.episode_from) <= e && e <= Number(x.episode_end)))
+    .map((x) => ({ id: x.url, nome: String(x.release_name || x.name || 'Legenda').slice(0, 120), lang: /br/i.test(`${x.lang} ${x.language}`) ? 'pt-BR' : 'pt', pacote: !!x.full_season }))
+    .filter((x) => (vistos.has(x.id) ? false : vistos.add(x.id)))
+    .sort((x, y) => (x.lang === y.lang ? Number(x.pacote) - Number(y.pacote) : x.lang === 'pt-BR' ? -1 : 1))
+    .slice(0, 12);
+  const resp = json({ itens, tmdb });
+  guardar(ctx, k, resp, BUSCA_TTL);
+  return resp;
+}
+
+// ---------- download: zip -> .srt -> WebVTT/JSON ----------
+async function baixar(id, s, e, formato, ctx) {
+  if (!/^\/subtitle\/[\w.-]+\.zip$/i.test(id)) return fail('Legenda inválida.');
+  const k = `a1|${id}|${s}|${e}|${formato}`;
+  const c = await doCache(k);
+  if (c) return semCache(c);
+  let bytes;
+  try {
+    const r = await fetch(DL + id, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return fail('Não deu para baixar essa legenda. Escolha outra.', 502);
+    bytes = new Uint8Array(await r.arrayBuffer());
+  } catch { return fail('Não deu para baixar essa legenda. Escolha outra.', 502); }
+  if (bytes.length > 8 * 1024 * 1024) return fail('Arquivo de legenda grande demais.', 502);
+
+  let arquivos;
+  try { arquivos = await unzip(bytes); } catch { return fail('Arquivo de legenda com defeito. Escolha outra.', 502); }
+  const srt = escolherArquivo(arquivos, s, e);
+  if (!srt) return fail('Esse pacote não tem a legenda deste episódio. Escolha outra.', 404);
+  const cues = parseSrt(decodificar(srt.data));
+  if (!cues.length) return fail('Legenda vazia ou em formato desconhecido. Escolha outra.', 502);
+  const resp = formato === 'json'
+    ? json({ cues, arquivo: srt.nome })
+    : new Response(paraVtt(cues), { headers: { 'content-type': 'text/vtt; charset=utf-8', 'access-control-allow-origin': '*' } });
+  guardar(ctx, k, resp, ARQ_TTL);
+  return resp;
+}
+
+// lê o zip pelo diretório central (stored ou deflate)
+export async function unzip(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let eocd = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('zip');
+  const n = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const out = [];
+  for (let i = 0; i < n && out.length < 200; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const metodo = dv.getUint16(p + 10, true), tam = dv.getUint32(p + 20, true);
+    const ln = dv.getUint16(p + 28, true), lx = dv.getUint16(p + 30, true), lc = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const nome = new TextDecoder().decode(b.subarray(p + 46, p + 46 + ln));
+    p += 46 + ln + lx + lc;
+    if (!/\.(srt|vtt)$/i.test(nome) || /(^|\/)__MACOSX\//.test(nome)) continue;
+    const ini = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+    const crua = b.subarray(ini, ini + tam);
+    let data;
+    if (metodo === 0) data = crua;
+    else if (metodo === 8) data = new Uint8Array(await new Response(new Blob([crua]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    else continue;
+    out.push({ nome, data });
+  }
+  return out;
+}
+
+// pacote de temporada: pega o arquivo do episódio (S01E02, 1x02, E02...)
+export function escolherArquivo(arqs, s, e) {
+  if (!arqs.length) return null;
+  if (arqs.length === 1 || !e) return arqs.find((a) => /\.srt$/i.test(a.nome)) || arqs[0];
+  const ep = String(e).padStart(2, '0');
+  const re = [new RegExp(`s0*${s || '\\d+'}[ ._-]*e0*${e}(?!\\d)`, 'i'), new RegExp(`(?<!\\d)${s || '\\d+'}x${ep}(?!\\d)`, 'i'), new RegExp(`e(p|pisode)?[ ._-]*0*${e}(?!\\d)`, 'i')];
+  for (const r of re) { const a = arqs.find((x) => r.test(x.nome.split('/').pop())); if (a) return a; }
+  return null;
+}
+
+// UTF-8 quando válido; senão Windows-1252 (comum em legendas brasileiras antigas)
+const CP1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+export function decodificar(b) {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { /* não é UTF-8 */ }
+  let s = '';
+  for (const x of b) s += x >= 0x80 && x < 0xa0 ? CP1252[x - 0x80] : String.fromCharCode(x);
+  return s;
+}
+
+const ts = (h, m, s, ms) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(String(ms).padEnd(3, '0').slice(0, 3)) / 1000;
+// [[início (s), fim (s), texto]] — tira tags (<i>, {\an8}...) e mantém as quebras de linha
+export function parseSrt(txt) {
+  const out = [];
+  const blocos = String(txt).replace(/^﻿/, '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  for (const b of blocos) {
+    const linhas = b.split('\n');
+    const i = linhas.findIndex((l) => l.includes('-->'));
+    if (i < 0) continue;
+    const m = linhas[i].match(/(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})/);
+    if (!m) continue;
+    const texto = linhas.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').trim();
+    if (!texto) continue;
+    out.push([ts(m[1], m[2], m[3], m[4]), ts(m[5], m[6], m[7], m[8]), texto]);
+    if (out.length >= 6000) break;
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+const vt = (x) => { const h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), s = x % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`; };
+export const paraVtt = (cues) => 'WEBVTT\n\n' + cues.map(([a, b, t]) => `${vt(a)} --> ${vt(b)}\n${t}`).join('\n\n') + '\n';
