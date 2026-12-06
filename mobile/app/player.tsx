@@ -14,7 +14,7 @@ import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
-import { alternarFavorito, ehFavorito, favoritos, fimAbertura, gravarFimAbertura, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
+import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
 import { abrirMini, fecharMini } from '@/lib/mini';
 import { chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, salvarPosicaoG } from '@/lib/historico';
 import { useApp } from '@/lib/contexto';
@@ -61,7 +61,6 @@ export default function Player() {
   const [autoProx, setAutoProx] = useState(true);
   const prefs = useRef<Prefs | null>(null);
   const [vel, setVel] = useState(1);
-  const [abertura, setAbertura] = useState(0); // fim da abertura aprendido para esta série (0 = não sabe)
   const trilhasOk = useRef('');
   const legExtRef = useRef(false);
   const saindo = useRef(false); // minimizou/saiu: não tenta reconectar
@@ -130,7 +129,6 @@ export default function Player() {
       guardarRecente(lista.id, rec);
       guardarRecenteG(lista, rec);
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
-      setAbertura(faixa.tipo === 'episode' && faixa.serieId ? await fimAbertura(faixa.serieId) : 0);
     })();
     setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
@@ -340,12 +338,6 @@ export default function Player() {
     setVel(n); player.playbackRate = n; avisar(`Velocidade ${String(n).replace('.', ',')}×`); mostrarUi();
     if (prefs.current) { prefs.current = { ...prefs.current, velocidade: n }; gravarPrefs(prefs.current); }
   };
-  // pular abertura: usa o ponto aprendido da série; senão avança 85 s
-  const pularAbertura = () => { const alvo = abertura > pos + 5 ? abertura : pos + 85; player.currentTime = alvo; setPos(alvo); };
-  // aprende o fim da abertura quando você avança manualmente no começo do episódio
-  const aprender = (de: number, para: number) => {
-    if (faixa?.tipo === 'episode' && faixa.serieId && de < 300 && para - de >= 20 && para - de <= 200 && para < 360) { gravarFimAbertura(faixa.serieId, para); setAbertura(para); }
-  };
   const minimizar = () => {
     if (!faixa) return;
     if (lista && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
@@ -498,7 +490,7 @@ export default function Player() {
                   <Text style={s.tempo}>{tempo(arrasto != null ? arrasto * dur : pos)}</Text>
                   <Text style={s.restam}>{dur > 0 ? restamTxt(dur - (arrasto != null ? arrasto * dur : pos)) : ''}</Text>
                 </View>
-                <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { aprender(pos, f * dur); player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
+                <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pilula icone="expand" txt="Tela" onPress={trocarAjuste} />
@@ -512,13 +504,6 @@ export default function Player() {
             )}
           </View>
         </>
-      ) : null}
-
-      {faixa?.tipo === 'episode' && !pip && !painel && dur > 600 && pos > 5 && pos < 240 && !(abertura && pos >= abertura - 3) ? (
-        <Pressable onPress={pularAbertura} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
-          <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
-          <Text style={s.pularAbTxt}>Pular abertura</Text>
-        </Pressable>
       ) : null}
 
       {cardProx === 'mostrar' && prox && !painel && !pip ? (
@@ -682,8 +667,6 @@ function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => 
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: '#000' },
   icones: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.95)' },
-  pularAbTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   gesto: { position: 'absolute', top: '22%', left: '50%', marginLeft: -30, width: 60, paddingVertical: 12, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', gap: 8 },
   gestoTrilho: { width: 6, height: 90, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'flex-end', overflow: 'hidden' },
   gestoBarra: { width: 6, borderRadius: 3, backgroundColor: '#FFF' },

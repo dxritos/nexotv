@@ -187,9 +187,9 @@ sub OnGroups()
     m.catFilter = ""
     m.totalItems = 0
     hide = ParentalHide()
-    ' categorias bloqueadas no painel (canais) somem de tudo: lista, "Todos" e busca
+    ' categorias bloqueadas no painel (canais, filmes e séries) somem de tudo: lista, "Todos" e busca
     blocked = {}
-    if m.isLive then blocked = BlockedCats()
+    if m.isLive then blocked = BlockedCats() else blocked = BlockedCats(m.kind)
     m.hiddenCats = {}
     gi = -1
     for each g in groups.getChildren(-1, 0)

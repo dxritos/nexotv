@@ -249,15 +249,18 @@ sub SavePanelFlags(j as Object)
     adult = "0"
     if j.bloqueioAdulto = true then adult = "1"
     if GetPref("panel_adult", "0") <> adult then SetPref("panel_adult", adult)
+    ' chave: id da lista (canais), "id|vod" (filmes) e "id|series" (séries) — inclui as ocultas só neste aparelho
     mp = {}
     for each p in j.playlists
-        if type(p.bloqueios) = "roArray" and p.bloqueios.Count() > 0
-            ids = []
-            for each b in p.bloqueios
-                ids.Push(S(b))
-            end for
-            mp[S(p.id)] = ids.Join(",")
-        end if
+        for each par in [[p.bloqueios, ""], [p.bloqueiosVod, "|vod"], [p.bloqueiosSeries, "|series"]]
+            if type(par[0]) = "roArray" and par[0].Count() > 0
+                ids = []
+                for each b in par[0]
+                    ids.Push(S(b))
+                end for
+                mp[S(p.id) + par[1]] = ids.Join(",")
+            end if
+        end for
     end for
     txt = FormatJson(mp)
     if GetPref("catblock", "{}") <> txt then SetPref("catblock", txt)

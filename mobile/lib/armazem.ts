@@ -89,9 +89,6 @@ export async function alternarDepois(lista: number, it: Item) {
   return !tem;
 }
 
-// ---------- Fim da abertura de cada série (aprende quando você pula) ----------
-export const fimAbertura = (serie: string) => ler<number>(`abertura_${serie}`, 0);
-export const gravarFimAbertura = (serie: string, seg: number) => gravar(`abertura_${serie}`, Math.round(seg));
 
 export type Posicao = { pos: number; dur: number };
 export async function posicoes(lista: number) {

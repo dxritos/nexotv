@@ -140,3 +140,28 @@ export async function canaisDaLista(p) {
   }
   return { cats: nomes, canais };
 }
+
+/** categorias de um tipo ('live' | 'vod' | 'series'): [{ id, nome }] — Xtream pela API; M3U pelo group-title */
+export async function categoriasDoTipo(p, tipo) {
+  const c = contaDe(p);
+  if (c) {
+    const acao = { live: 'get_live_categories', vod: 'get_vod_categories', series: 'get_series_categories' }[tipo];
+    let cats = [];
+    try { cats = JSON.parse(await texto(api(c, acao), 20000)); } catch { /* sem categorias */ }
+    return (Array.isArray(cats) ? cats : []).map((x) => ({ id: String(x.category_id), nome: String(x.category_name || '').trim() || `Categoria ${x.category_id}` }));
+  }
+  const txt = await texto(p.url, 25000);
+  const vistos = new Set(), out = [];
+  const linhas = txt.split(/\r?\n/);
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i];
+    if (!l.startsWith('#EXTINF')) continue;
+    let url = '';
+    for (let j = i + 1; j < linhas.length; j++) { const t = linhas[j].trim(); if (t && !t.startsWith('#')) { url = t; i = j; break; } }
+    const t = /\/movie\//i.test(url) ? 'vod' : /\/series\//i.test(url) ? 'series' : 'live';
+    if (t !== tipo) continue;
+    const g = (/group-title="([^"]*)"/.exec(l) || [])[1] || 'Sem categoria';
+    if (!vistos.has(g)) { vistos.add(g); out.push({ id: g, nome: g }); }
+  }
+  return out;
+}

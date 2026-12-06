@@ -758,14 +758,16 @@ function PanelAdult() as Boolean
     return GetPref("panel_adult", "0") = "1"
 end function
 
-' Categorias de canais bloqueadas no painel para a lista aberta (ids)
-function BlockedCats() as Object
+' Categorias bloqueadas no painel para a lista aberta (ids): kind = live | vod | series
+function BlockedCats(kind = "live" as String) as Object
     out = {}
     c = m.global.creds
     if c = invalid or c.id = invalid then return out
     j = ParseJson(GetPref("catblock", "{}"))
     if type(j) <> "roAssociativeArray" then return out
-    v = j[S(c.id)]
+    chave = S(c.id)
+    if kind = "vod" or kind = "series" then chave = chave + "|" + kind
+    v = j[chave]
     if v = invalid then return out
     for each x in S(v).Split(",")
         if x <> "" then out[x] = true

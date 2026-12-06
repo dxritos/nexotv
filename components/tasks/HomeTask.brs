@@ -72,11 +72,9 @@ function HiddenCatIds(kind as String) as Object
             if IsAdultName(S(c.category_name)) then out[S(c.category_id)] = true
         end for
     end if
-    if kind = "live"
-        for each k in BlockedCats()
-            out[k] = true
-        end for
-    end if
+    for each k in BlockedCats(kind)
+        out[k] = true
+    end for
     return out
 end function
 

@@ -57,7 +57,7 @@ async function boot() {
 function entrar(user) {
   $('#who').textContent = user; show('panel');
   const h = location.hash.slice(1);
-  ir(['geral', 'aparelhos', 'listas', 'canais', 'logs'].includes(h) ? h : 'geral');
+  ir(['geral', 'aparelhos', 'listas', 'canais', 'assistidos', 'logs'].includes(h) ? h : 'geral');
   carregarAparelhos();
 }
 $('#login-form').addEventListener('submit', async (e) => {
@@ -82,6 +82,7 @@ function ir(v) {
   if (v === 'listas' && !carregado.listas) carregarListas(false);
   if (v === 'canais' && !carregado.canais) { carregado.canais = 1; preencherListasCanais(); }
   else if (v === 'canais' && ch.pid) acompanharCelular(true);
+  if (v === 'assistidos') carregarAssistidos();
   if (v === 'logs' && !carregado.logs) { carregado.logs = 1; carregarLogs(true); }
   window.scrollTo(0, 0);
 }
@@ -169,12 +170,18 @@ async function carregarGeral() {
     $('#kpis').innerHTML = k(o.aparelhos, 'Aparelhos', `${o.online} online agora`, 'aparelhos', o.online ? 'good' : '')
       + k(o.listas, 'Listas', o.vencendo ? `${o.vencendo} vencendo em 7 dias` : 'nenhuma vencendo', 'listas', o.vencendo ? 'warn' : '')
       + k(o.erros24, 'Erros em 24 h', 'enviados pelos aparelhos', 'logs', o.erros24 ? 'bad' : '')
-      + k(o.ocultos, 'Canais ocultos', o.acessosErrados ? `${o.acessosErrados} senha(s) errada(s) no painel (7 dias)` : 'teste e oculte canais fora', o.acessosErrados ? 'canais' : 'canais', o.acessosErrados ? 'bad' : '');
+      + k(o.ocultos, 'Canais ocultos', o.acessosErrados ? `${o.acessosErrados} senha(s) errada(s) no painel (7 dias)` : 'teste e oculte canais fora', o.acessosErrados ? 'canais' : 'canais', o.acessosErrados ? 'bad' : '')
+      + k(o.assistindo ?? 0, 'Assistindo agora', o.assistindo ? 'com vídeo tocando' : 'nenhum vídeo tocando', 'assistidos', o.assistindo ? 'good' : '')
+      + k(o.minutos24 ? fmtDur(o.minutos24 * 60) : '0 min', 'Assistido em 24 h', 'somando todos os aparelhos', 'assistidos');
     $('#nav-li').textContent = o.listas || '';
     $('#nav-ca').textContent = o.ocultos || '';
     $('#ov-sub').textContent = `${o.aparelhos} aparelho(s), ${o.online} online · atualizado agora`;
   } catch { /* sem resumo */ }
   desenharAgora();
+  api('GET', { action: 'watched', days: 7 }).then((w) => {
+    $('#ov-chart').innerHTML = grafico(w, 7);
+    $('#ov-top').innerHTML = rankTitulos(w.topo.slice(0, 5));
+  }).catch(() => { $('#ov-chart').innerHTML = $('#ov-top').innerHTML = ''; });
   try {
     const r = await api('GET', { action: 'logs', tipo: 'todos' });
     $('#ov-log').innerHTML = r.logs.length ? `<div class="mini-log">${r.logs.slice(0, 8).map(miniLog).join('')}</div>` : '<p class="empty">Nada registrado ainda.</p>';
@@ -235,9 +242,12 @@ async function openDev(d, aba) {
   abaDlg(aba || 'geral');
   $('#bk-list').innerHTML = $('#lists').innerHTML = '<p class="muted small">Carregando…</p>';
   if (!$('#dlg').open) $('#dlg').showModal();
-  carregarDetalhes(d);
+  dc.carregado = ''; $('#n-cats').textContent = '';
+  $('#dc-list').innerHTML = '<p class="muted small">Carregando…</p>';
+  carregarDetalhes(d).then(() => { if (cur === d) prepararCats(); });
   loadDiag(d.mac);
   carregarHistorico(d.mac);
+  carregarVistos(d.mac);
 }
 async function carregarDetalhes(d) {
   try {
@@ -893,6 +903,178 @@ $('#fail-list').addEventListener('click', async (e) => {
 });
 $('#fail-days').addEventListener('change', loadFailures);
 
+// ---------- assistidos ----------
+const KIND_AS = { live: 'Canal', vod: 'Filme', episode: 'Série' };
+const tempoVisto = (s) => (s < 60 ? '< 1 min' : fmtDur(s));
+const DIA_S = 86400, FUSO = 10800; // dias do calendário em Brasília
+const rotuloDia = (dia, hoje) => dia === hoje ? 'Hoje' : dia === hoje - 1 ? 'Ontem'
+  : new Date((dia * DIA_S + FUSO + 43200) * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+function grafico(w, dias) {
+  const mapa = new Map(w.porDia.map((x) => [x.dia, x]));
+  const max = Math.max(60, ...w.porDia.map((x) => x.seg));
+  const passo = dias > 31 ? 10 : dias > 7 ? 5 : 1;
+  let barras = '';
+  for (let i = dias - 1; i >= 0; i--) {
+    const dia = w.hoje - i, x = mapa.get(dia), seg = x ? x.seg : 0;
+    const rot = (i % passo === 0) ? rotuloDia(dia, w.hoje) : '';
+    barras += `<div class="bar${seg ? '' : ' zero'}" title="${esc(rotuloDia(dia, w.hoje))}: ${esc(tempoVisto(seg))}"><span class="bar-v">${seg && dias <= 14 ? esc(tempoVisto(seg)) : ''}</span><i data-h="${Math.max(seg ? 3 : 0, Math.round((seg / max) * 100))}"></i><em>${esc(rot)}</em></div>`;
+  }
+  const total = w.porDia.reduce((a, x) => a + x.seg, 0);
+  return total ? `<div class="chart c${dias > 31 ? 'l' : dias > 7 ? 'm' : 's'}">${barras}</div>` : '<p class="empty">Nada assistido nesse período.</p>';
+}
+function rankTitulos(topo) {
+  if (!topo.length) return '<p class="empty">Nada assistido nesse período.</p>';
+  const max = Math.max(...topo.map((x) => x.seg), 1);
+  return topo.map((x, i) => `<div class="rk"><span class="rk-n">${i + 1}</span><span class="rk-t"><b>${esc(x.t)}</b><small>${KIND_AS[x.k] || 'Vídeo'} · ${tempoVisto(x.seg)}${x.aparelhos > 1 ? ` · ${x.aparelhos} aparelhos` : ''}</small><span class="rk-bar"><u data-w="${Math.round((x.seg / max) * 100)}"></u></span></span></div>`).join('');
+}
+let as = { days: 7, k: '', linhas: [] };
+function progressoAs(x) {
+  if (x.k === 'live') return '<span class="badge info">Ao vivo</span>';
+  if (!(x.dur > 0)) return '<span class="muted">—</span>';
+  const pct = Math.min(100, Math.round((x.pos / x.dur) * 100));
+  return `<span class="np-prog"><span class="np-bar"><i data-w="${pct}"></i></span><span class="muted">${pct >= 92 ? 'Terminou' : pct + '%'}</span></span>`;
+}
+function linhaAs(x, i) {
+  const d = devByMac(x.mac) || { mac: x.mac, label: x.label, kind: x.kind };
+  return `<tr class="click" data-i="${i}">
+    <td data-l="Quando" class="when">${fmt(x.ini)}<span class="sub">${ago(x.fim)}</span></td>
+    <td class="main full">${esc(x.t)}${x.s ? `<span class="sub">${esc(x.s)}</span>` : ''}</td>
+    <td data-l="Tipo"><span class="np-tag ${x.k === 'live' ? 'live' : ''}">${KIND_AS[x.k] || 'Vídeo'}</span></td>
+    <td data-l="Aparelho"><button class="linkish" type="button" data-ap="${esc(x.mac)}">${esc(nameOf(d))}</button></td>
+    <td data-l="Tempo" class="num">${tempoVisto(x.fim - x.ini)}</td>
+    <td data-l="Progresso">${progressoAs(x)}</td></tr>`;
+}
+async function carregarAssistidos() {
+  const p = { action: 'watched', days: as.days };
+  if (as.k) p.k = as.k;
+  if ($('#as-dev').value) p.mac = $('#as-dev').value;
+  if ($('#as-q').value.trim()) p.q = $('#as-q').value.trim();
+  if (!as.linhas.length) $('#as-list').innerHTML = '<p class="empty">Carregando…</p>';
+  try {
+    const w = await api('GET', p);
+    as.linhas = w.linhas;
+    const t = w.tot || {};
+    const k = (b, s, small) => `<div class="kpi kpi-st"><b>${b}</b><span>${s}</span>${small ? `<small>${small}</small>` : ''}</div>`;
+    const periodo = as.days === 1 ? 'hoje' : `nos últimos ${as.days} dias`;
+    $('#as-kpis').innerHTML = k(tempoVisto(t.seg || 0), 'Tempo assistido', periodo)
+      + k(t.n || 0, 'Sessões', t.n ? `média de ${tempoVisto((t.seg || 0) / t.n)}` : '')
+      + k(t.titulos || 0, 'Títulos diferentes', '')
+      + k(t.aparelhos || 0, 'Aparelhos', '');
+    $('#as-sub').textContent = `O que foi assistido ${periodo}. Guarda 90 dias.`;
+    const dias = as.days === 1 ? 7 : as.days;
+    $('#as-chart').innerHTML = grafico(as.days === 1 ? { ...w, porDia: w.porDia } : w, dias);
+    $('#as-top').innerHTML = rankTitulos(w.topo);
+    const maxA = Math.max(...w.porAparelho.map((x) => x.seg), 1);
+    $('#as-devs-p').hidden = !!$('#as-dev').value || w.porAparelho.length < 2;
+    $('#as-devs').innerHTML = w.porAparelho.map((x) => { const d = devByMac(x.mac) || x; return `<button class="rk rk-dev" type="button" data-ap="${esc(x.mac)}"><span class="ic-dev">${icon(d.kind)}</span><span class="rk-t"><b>${esc(nameOf(d))}</b><small>${tempoVisto(x.seg)} · ${x.n} sessão(ões)</small><span class="rk-bar"><u data-w="${Math.round((x.seg / maxA) * 100)}"></u></span></span></button>`; }).join('');
+    $('#as-list').innerHTML = tabela('tbl-as', ['Quando', 'Título', 'Tipo', 'Aparelho', '#Tempo', 'Progresso'], w.linhas.map(linhaAs), 'Nada assistido com esse filtro. O registro começa quando alguém assiste com o app atualizado.');
+    $('#nav-as').textContent = '';
+  } catch (err) { $('#as-list').innerHTML = `<p class="empty err-txt">${esc(err.message)}</p>`; }
+}
+seg($('#as-dias'), (f) => { as.days = Number(f); carregarAssistidos(); });
+seg($('#as-k'), (f) => { as.k = f; carregarAssistidos(); });
+$('#as-dev').addEventListener('change', carregarAssistidos);
+let tAs;
+$('#as-q').addEventListener('input', () => { clearTimeout(tAs); tAs = setTimeout(carregarAssistidos, 300); });
+['#as-list', '#as-devs'].forEach((sel) => $(sel).addEventListener('click', (e) => {
+  const ap = e.target.closest('[data-ap]');
+  if (ap) openDev(devByMac(ap.dataset.ap), 'vistos');
+}));
+$('#as-csv').addEventListener('click', () => {
+  if (!as.linhas.length) return aviso('Nada para exportar.');
+  const c = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const linhas = [['inicio', 'fim', 'tipo', 'titulo', 'detalhe', 'aparelho', 'mac', 'minutos', 'posicao', 'duracao'].join(';')]
+    .concat(as.linhas.map((x) => [fmt(x.ini), fmt(x.fim), KIND_AS[x.k] || x.k, x.t, x.s, nameOf(devByMac(x.mac) || x), x.mac, Math.round((x.fim - x.ini) / 60), fmtDur(x.pos), x.dur ? fmtDur(x.dur) : ''].map(c).join(';')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv' }));
+  a.download = `nexotv-assistidos-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+// assistidos de um aparelho (aba do painel lateral)
+async function carregarVistos(mac) {
+  $('#dlg-vistos').innerHTML = '<p class="muted small">Carregando…</p>';
+  try {
+    const w = await api('GET', { action: 'watched', days: 30, mac });
+    if (!cur || cur.mac !== mac) return;
+    $('#dlg-vistos').innerHTML = w.linhas.length
+      ? `<p class="muted small">${tempoVisto(w.tot.seg)} em ${w.tot.n} sessão(ões) · ${w.tot.titulos} título(s)</p><div class="bk-list">${w.linhas.slice(0, 60).map((x) => `<div class="bk"><span class="bk-t"><b>${esc(x.t)}</b><small>${KIND_AS[x.k] || 'Vídeo'}${x.s ? ' · ' + esc(x.s) : ''} · ${fmt(x.ini)}</small></span><span class="vt">${tempoVisto(x.fim - x.ini)}${x.k !== 'live' && x.dur > 0 ? `<small>${Math.min(100, Math.round((x.pos / x.dur) * 100))}%</small>` : ''}</span></div>`).join('')}</div>`
+      : '<p class="muted small">Nada assistido nos últimos 30 dias.</p>';
+  } catch { $('#dlg-vistos').innerHTML = ''; }
+}
+$('#vistos-todos').addEventListener('click', () => { $('#as-dev').value = cur.mac; $('#dlg').close(); ir('assistidos'); });
+
+// ---------- categorias ocultas por aparelho ----------
+const dc = { carregado: '', tipo: 'live', cats: [], ocultas: new Set(), daLista: new Set(), sel: new Set(), filtro: '' };
+function prepararCats() {
+  $('#dc-lista').innerHTML = curLists.length ? curLists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('') : '<option value="">Nenhuma lista neste aparelho</option>';
+  if (curLists.length) carregarCats(); else $('#dc-list').innerHTML = '<p class="muted small">Adicione uma lista para escolher categorias.</p>';
+}
+async function carregarCats() {
+  const pid = $('#dc-lista').value; if (!pid || !cur) return;
+  const chave = `${cur.mac}|${pid}|${dc.tipo}`;
+  dc.carregado = chave; dc.sel.clear();
+  $('#dc-list').innerHTML = '<p class="muted small">Buscando categorias no servidor da lista…</p>'; desenharBulkCats();
+  try {
+    const r = await api('GET', { action: 'devcats', mac: cur.mac, pid, tipo: dc.tipo });
+    if (dc.carregado !== chave) return;
+    dc.cats = r.cats; dc.ocultas = new Set(r.ocultas.map(String)); dc.daLista = new Set(r.daLista.map(String));
+    desenharCats();
+  } catch (err) { if (dc.carregado === chave) $('#dc-list').innerHTML = `<p class="muted small err-txt">${esc(err.message)}</p>`; }
+}
+function catsFiltradas() {
+  const q = $('#dc-q').value.trim().toLowerCase();
+  return dc.cats.filter((c) => (!q || c.nome.toLowerCase().includes(q)) && (dc.filtro !== 'oc' || dc.ocultas.has(c.id) || dc.daLista.has(c.id)));
+}
+function desenharCats() {
+  const lst = catsFiltradas();
+  $('#n-cats').textContent = dc.ocultas.size || '';
+  $('#dc-list').innerHTML = lst.length ? lst.map((c) => {
+    const lista = dc.daLista.has(c.id), oc = dc.ocultas.has(c.id);
+    return `<label class="dc-it${oc || lista ? ' oc' : ''}${lista ? ' trava' : ''}"><input type="checkbox" data-id="${esc(c.id)}"${dc.sel.has(c.id) ? ' checked' : ''}${lista ? ' disabled' : ''}><span class="dc-t">${esc(c.nome)}</span>${lista ? '<span class="badge">Oculta na lista toda</span>' : oc ? '<span class="badge bad">Oculta aqui</span>' : ''}</label>`;
+  }).join('') : `<p class="muted small">${dc.cats.length ? 'Nenhuma categoria com esse filtro.' : 'A lista não tem categorias desse tipo.'}</p>`;
+  const livres = lst.filter((c) => !dc.daLista.has(c.id));
+  $('#dc-all').checked = livres.length > 0 && livres.every((c) => dc.sel.has(c.id));
+  $('#dc-n').textContent = `Selecionar todas (${livres.length})`;
+  desenharBulkCats();
+}
+function desenharBulkCats() {
+  const n = dc.sel.size;
+  $('#dc-bulk').hidden = !n;
+  if (!n) return;
+  const oc = [...dc.sel].filter((id) => dc.ocultas.has(id)).length;
+  $('#dc-sel').innerHTML = `<b>${n}</b> selecionada(s)`;
+  $('#dc-mostrar').hidden = !oc; $('#dc-ocultar').hidden = oc === n;
+}
+$('#dc-lista').addEventListener('change', carregarCats);
+seg($('#dc-tipo'), (f) => { dc.tipo = f; carregarCats(); });
+seg($('#dc-f'), (f) => { dc.filtro = f; desenharCats(); });
+let tDc;
+$('#dc-q').addEventListener('input', () => { clearTimeout(tDc); tDc = setTimeout(desenharCats, 150); });
+$('#dc-list').addEventListener('change', (e) => {
+  const id = e.target.dataset.id; if (id == null) return;
+  if (e.target.checked) dc.sel.add(id); else dc.sel.delete(id);
+  desenharCats();
+});
+$('#dc-all').addEventListener('change', (e) => {
+  for (const c of catsFiltradas()) { if (dc.daLista.has(c.id)) continue; if (e.target.checked) dc.sel.add(c.id); else dc.sel.delete(c.id); }
+  desenharCats();
+});
+async function ocultarCats(on) {
+  const itens = dc.cats.filter((c) => dc.sel.has(c.id) && (on ? !dc.ocultas.has(c.id) : dc.ocultas.has(c.id))).map((c) => ({ id: c.id, nome: c.nome }));
+  if (!itens.length) return;
+  for (const b of ['#dc-mostrar', '#dc-ocultar']) $(b).disabled = true;
+  try {
+    for (let i = 0; i < itens.length; i += 100) await api('POST', null, { action: 'devcatblock', mac: cur.mac, pid: Number($('#dc-lista').value), tipo: dc.tipo, itens: itens.slice(i, i + 100), on });
+    for (const x of itens) { if (on) dc.ocultas.add(x.id); else dc.ocultas.delete(x.id); }
+    dc.sel.clear(); desenharCats();
+    msg($('#dlg-msg'), `${itens.length} categoria(s) ${on ? 'oculta(s)' : 'visível(is) de novo'}. Vale na próxima vez que o app abrir.`, 'ok');
+  } catch (err) { msg($('#dlg-msg'), err.message, 'err'); }
+  for (const b of ['#dc-mostrar', '#dc-ocultar']) $(b).disabled = false;
+}
+$('#dc-ocultar').addEventListener('click', () => ocultarCats(true));
+$('#dc-mostrar').addEventListener('click', () => ocultarCats(false));
+
 // ---------- logs ----------
 let logTipo = 'todos', logAntes = 0, logs = [];
 const ORIGEM = { painel: 'Painel', site: 'Site', aparelho: 'Aparelho' };
@@ -906,6 +1088,9 @@ function preencherFiltroLogs() {
   const v = $('#log-dev').value;
   $('#log-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
   $('#log-dev').value = v;
+  const va = $('#as-dev').value;
+  $('#as-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
+  $('#as-dev').value = va;
 }
 function linhaLog(x, i) {
   const o = x.nivel === 'erro' && x.origem === 'aparelho' && x.kind === 'erro' ? 'erro' : x.origem;
@@ -963,7 +1148,10 @@ $('#logout-all').addEventListener('click', async () => {
 });
 
 // a CSP não deixa usar style="" no HTML gerado: larguras das barras vêm de data-w
-new MutationObserver(() => $$('[data-w]').forEach((el) => { el.style.width = el.dataset.w + '%'; delete el.dataset.w; }))
+new MutationObserver(() => {
+  $$('[data-w]').forEach((el) => { el.style.width = el.dataset.w + '%'; delete el.dataset.w; });
+  $$('[data-h]').forEach((el) => { el.style.height = el.dataset.h + '%'; delete el.dataset.h; });
+})
   .observe(document.body, { childList: true, subtree: true });
 
 boot();

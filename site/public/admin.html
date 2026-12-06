@@ -41,6 +41,7 @@
         <button type="button" data-go="aparelhos"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Aparelhos</span><em id="nav-ap"></em></button>
         <button type="button" data-go="listas"><svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg><span>Listas</span><em id="nav-li"></em></button>
         <button type="button" data-go="canais"><svg class="i" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 16 0M7.5 13.5a5 5 0 0 1 9 0"/><circle cx="12" cy="17" r="1.6"/></svg><span>Canais</span><em id="nav-ca"></em></button>
+        <button type="button" data-go="assistidos"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M10 9.5v5l4.5-2.5z"/></svg><span>Assistidos</span><em id="nav-as"></em></button>
         <button type="button" data-go="logs"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Logs</span></button>
       </nav>
       <div class="side-foot">
@@ -60,6 +61,10 @@
         <div class="grid2">
           <div class="panel"><div class="panel-h"><h2>Assistindo agora</h2></div><div id="ov-now" class="plist"></div></div>
           <div class="panel"><div class="panel-h"><h2>Precisa de atenção</h2></div><div id="ov-att" class="plist"></div></div>
+        </div>
+        <div class="grid2 grid-ov">
+          <div class="panel"><div class="panel-h"><h2>Tempo assistido · 7 dias</h2><button class="linkish" data-go="assistidos" type="button">Ver histórico</button></div><div id="ov-chart"></div></div>
+          <div class="panel"><div class="panel-h"><h2>Mais assistidos · 7 dias</h2></div><div id="ov-top" class="plist"></div></div>
         </div>
         <div class="panel"><div class="panel-h"><h2>Atividade recente</h2><button class="linkish" data-go="logs" type="button">Ver todos os logs</button></div><div id="ov-log"></div></div>
       </section>
@@ -145,6 +150,25 @@
         </div>
       </section>
 
+      <!-- ASSISTIDOS -->
+      <section class="view" data-view="assistidos" hidden>
+        <header class="vhead"><div><h1>Assistidos</h1><p class="muted" id="as-sub">O que foi assistido em cada aparelho.</p></div>
+          <div class="vhead-btns"><button class="btn btn-ghost btn-sm" id="as-csv" type="button">Exportar CSV</button></div></header>
+        <div class="toolbar">
+          <div class="seg" id="as-dias"><button type="button" data-f="1">Hoje</button><button type="button" data-f="7" class="on">7 dias</button><button type="button" data-f="30">30 dias</button><button type="button" data-f="90">90 dias</button></div>
+          <div class="seg" id="as-k"><button type="button" data-f="" class="on">Tudo</button><button type="button" data-f="live">Canais</button><button type="button" data-f="vod">Filmes</button><button type="button" data-f="episode">Séries</button></div>
+          <select id="as-dev" class="inp inp-auto"><option value="">Todos os aparelhos</option></select>
+          <input id="as-q" class="inp" type="search" placeholder="Buscar título">
+        </div>
+        <div class="kpis kpis-sm" id="as-kpis"></div>
+        <div class="grid2">
+          <div class="panel"><div class="panel-h"><h2>Por dia</h2></div><div id="as-chart"></div></div>
+          <div class="panel"><div class="panel-h"><h2>Mais assistidos</h2></div><div id="as-top" class="plist"></div></div>
+        </div>
+        <div class="panel" id="as-devs-p"><div class="panel-h"><h2>Por aparelho</h2></div><div id="as-devs" class="rank"></div></div>
+        <div id="as-list" class="tbl-wrap"></div>
+      </section>
+
       <!-- LOGS -->
       <section class="view" data-view="logs" hidden>
         <header class="vhead"><div><h1>Logs</h1><p class="muted">Tudo que aconteceu: painel, site do usuário e aparelhos.</p></div>
@@ -176,6 +200,8 @@
       <button type="button" role="tab" data-tab="listas">Listas <span class="tab-n" id="n-listas"></span></button>
       <button type="button" role="tab" data-tab="backups">Backups <span class="tab-n" id="n-backups"></span></button>
       <button type="button" role="tab" data-tab="diag">Erros <span class="tab-n tab-n-err" id="n-diag"></span></button>
+      <button type="button" role="tab" data-tab="cats">Categorias <span class="tab-n" id="n-cats"></span></button>
+      <button type="button" role="tab" data-tab="vistos">Assistidos</button>
       <button type="button" role="tab" data-tab="hist">Histórico</button>
     </nav>
     <div class="dlg-body">
@@ -211,6 +237,21 @@
       </section>
       <section class="dlg-pane" data-pane="diag">
         <div class="dlg-card"><h3>Erros recentes</h3><p class="muted small">Enviados pelo aparelho: canais fora do ar, falhas de vídeo, travamentos.</p><div id="diag" class="bk-list"></div></div>
+      </section>
+      <section class="dlg-pane" data-pane="cats">
+        <div class="dlg-card">
+          <h3>Ocultar categorias neste aparelho</h3>
+          <p class="muted small">Some só daqui. Vale na próxima vez que o app abrir.</p>
+          <div class="row"><select id="dc-lista" class="inp"></select></div>
+          <div class="row"><div class="seg seg-full grow" id="dc-tipo"><button type="button" data-f="live" class="on">Canais</button><button type="button" data-f="vod">Filmes</button><button type="button" data-f="series">Séries</button></div></div>
+          <div class="row"><input id="dc-q" class="inp" type="search" placeholder="Buscar categoria"><div class="seg" id="dc-f"><button type="button" data-f="" class="on">Todas</button><button type="button" data-f="oc">Ocultas</button></div></div>
+          <div class="dc-head"><label class="chk"><input type="checkbox" id="dc-all"> <span id="dc-n">Selecionar todas</span></label></div>
+          <div id="dc-list" class="dc-list"></div>
+          <div class="dc-bulk" id="dc-bulk" hidden><span id="dc-sel"></span><span class="sp"></span><button class="btn btn-ghost btn-sm" id="dc-mostrar" type="button">Mostrar</button><button class="btn btn-danger btn-sm" id="dc-ocultar" type="button">Ocultar</button></div>
+        </div>
+      </section>
+      <section class="dlg-pane" data-pane="vistos">
+        <div class="dlg-card"><div class="card-top"><h3>Assistido nos últimos 30 dias</h3><button class="linkish small" type="button" id="vistos-todos">Ver na seção Assistidos</button></div><div id="dlg-vistos"></div></div>
       </section>
       <section class="dlg-pane" data-pane="hist">
         <div class="dlg-card"><h3>Histórico deste aparelho</h3><div id="dlg-hist"></div></div>

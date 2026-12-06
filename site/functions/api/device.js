@@ -47,6 +47,9 @@ export async function onRequestGet({ request, env }) {
   if (sigs.length) {
     const { results } = await d.prepare(`SELECT sig, tipo, cat_id, cat FROM cat_block WHERE sig IN (${sigs.map(() => '?').join(',')})`).bind(...sigs).all();
     categoriasBloqueadas = results;
+    // categorias ocultas só neste aparelho (painel > aparelho > Categorias): canais, filmes e séries
+    const { results: doAparelho } = await d.prepare('SELECT sig, tipo, cat_id, cat FROM device_cat_block WHERE mac = ?').bind(mac).all();
+    categoriasBloqueadas = categoriasBloqueadas.concat(doAparelho.filter((b) => sigs.includes(b.sig)));
   }
   // a TV recebe junto de cada lista os ids das categorias de canais bloqueadas nela
   // canais ocultados no painel (inativos): id do canal no Xtream ou o link na M3U
@@ -54,6 +57,8 @@ export async function onRequestGet({ request, env }) {
   if (sigs.length) ocultos = (await d.prepare(`SELECT sig, stream_id FROM chan_hide WHERE sig IN (${sigs.map(() => '?').join(',')})`).bind(...sigs).all()).results;
   const playlists = pls.map((p) => ({ ...p,
     bloqueios: categoriasBloqueadas.filter((b) => b.sig === assinaturaLista(p) && b.tipo === 'live').map((b) => String(b.cat_id)),
+    bloqueiosVod: categoriasBloqueadas.filter((b) => b.sig === assinaturaLista(p) && b.tipo === 'vod').map((b) => String(b.cat_id)),
+    bloqueiosSeries: categoriasBloqueadas.filter((b) => b.sig === assinaturaLista(p) && b.tipo === 'series').map((b) => String(b.cat_id)),
     ocultos: ocultos.filter((o) => o.sig === assinaturaLista(p)).map((o) => String(o.stream_id)) }));
   return json({ mac, playlists, bloqueioAdulto: !!f?.adult_block, categoriasBloqueadas });
 }

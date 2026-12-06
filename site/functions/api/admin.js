@@ -3,7 +3,7 @@ import {
   db, json, fail, readJson, now, normalizeMac, checkAdmin, adminUser, createAdminSession, destroyAdminSession, isAdmin,
   saveBackup, BACKUP_MAX, adminLocked, logAdmin, sameOrigin, adminPasswordOk, destroyAllAdminSessions, normalizeUrl, isUrl, MAX_PLAYLISTS, logEvent, hashKey,
 } from '../../src/lib.js';
-import { assinaturaLista, categoriasDosCanais, testarCanal, canaisDaLista, contaDe } from '../../src/provedor.js';
+import { assinaturaLista, categoriasDosCanais, testarCanal, canaisDaLista, contaDe, categoriasDoTipo } from '../../src/provedor.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -105,7 +105,32 @@ export async function onRequestGet({ request, env }) {
       erros24: await um('SELECT COUNT(*) AS n FROM diag WHERE at > ?', t - 86400),
       acessosErrados: await um('SELECT COUNT(*) AS n FROM admin_log WHERE ok = 0 AND at > ?', t - 7 * 86400),
       ocultos: await um('SELECT COUNT(*) AS n FROM chan_hide'),
+      assistindo: await um("SELECT COUNT(*) AS n FROM device_status WHERE at > ? AND data LIKE '%\"t\":\"%'", t - 150),
+      minutos24: Math.round((await um('SELECT COALESCE(SUM(fim - ini), 0) AS n FROM watch_log WHERE ini > ?', t - 86400)) / 60),
     });
+  }
+
+  // Histórico do que foi assistido: linhas + totais por dia, por título e por aparelho
+  if (action === 'watched') {
+    const days = Math.min(90, Math.max(1, Number(q.get('days')) || 7));
+    const since = now() - days * 86400;
+    const onde = ['w.ini > ?'], args = [since];
+    const mac = normalizeMac(q.get('mac'));
+    if (mac) { onde.push('w.mac = ?'); args.push(mac); }
+    const k = String(q.get('k') || '');
+    if (['live', 'vod', 'episode'].includes(k)) { onde.push('w.k = ?'); args.push(k); }
+    const busca = String(q.get('q') || '').trim().slice(0, 60);
+    if (busca) { onde.push('(w.t LIKE ? OR w.s LIKE ?)'); args.push(`%${busca}%`, `%${busca}%`); }
+    const W = onde.join(' AND ');
+    const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind
+      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
+    const { results: porDia } = await d.prepare(`SELECT CAST((w.ini - 10800) / 86400 AS INTEGER) AS dia, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n FROM watch_log w WHERE ${W} GROUP BY dia`).bind(...args).all();
+    const { results: topo } = await d.prepare(`SELECT w.t, w.k, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w WHERE ${W} GROUP BY w.t, w.k ORDER BY seg DESC LIMIT 10`).bind(...args).all();
+    const { results: porAparelho } = await d.prepare(`SELECT w.mac, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n
+      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac WHERE ${W} GROUP BY w.mac ORDER BY seg DESC LIMIT 20`).bind(...args).all();
+    const tot = await d.prepare(`SELECT COALESCE(SUM(w.fim - w.ini), 0) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.t) AS titulos, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w WHERE ${W}`).bind(...args).first();
+    // dia = dia do calendário no horário de Brasília (UTC-3)
+    return json({ days, since, linhas, porDia, topo, porAparelho, tot, hoje: Math.floor((now() - 10800) / 86400), now: now() });
   }
 
   // Canais de uma lista (para o teste): vem do servidor da lista + último teste + ocultos
@@ -191,6 +216,19 @@ export async function onRequestGet({ request, env }) {
     const desde = Number(q.get('desde')) || j.created_at;
     const { results } = await d.prepare('SELECT stream_id, ok, ms, detalhe, at FROM chan_test WHERE pid = ? AND at >= ?').bind(j.pid, desde).all();
     return json({ job: j, tester, testes: Object.fromEntries(results.map((x) => [x.stream_id, x])), now: now() });
+  }
+
+  // Categorias de uma lista (por tipo) e o que está oculto neste aparelho / na lista toda
+  if (action === 'devcats') {
+    const p = await d.prepare('SELECT * FROM playlists WHERE id = ? AND mac = ?').bind(Number(q.get('pid')) || 0, mac).first();
+    if (!p) return fail('Lista não encontrada.', 404);
+    const tipo = ['live', 'vod', 'series'].includes(q.get('tipo')) ? q.get('tipo') : 'live';
+    let cats;
+    try { cats = await categoriasDoTipo(p, tipo); } catch { return fail('O servidor da lista não respondeu agora. Tente de novo.', 502); }
+    const sig = assinaturaLista(p);
+    const { results: dev } = await d.prepare('SELECT cat_id FROM device_cat_block WHERE mac = ? AND sig = ? AND tipo = ?').bind(mac, sig, tipo).all();
+    const { results: lista } = await d.prepare('SELECT cat_id FROM cat_block WHERE sig = ? AND tipo = ?').bind(sig, tipo).all();
+    return json({ tipo, cats, ocultas: dev.map((x) => x.cat_id), daLista: lista.map((x) => x.cat_id) });
   }
 
   if (action === 'backups') {
@@ -431,6 +469,23 @@ export async function onRequestPost({ request, env }) {
     await logEvent(env, request, 'canais', `${body.on ? 'Bloqueou' : 'Desbloqueou'} a categoria "${String(body.cat || cid).slice(0, 80)}"`);
     return json({ ok: true });
   }
+  // Ocultar / mostrar categorias só neste aparelho (canais, filmes ou séries)
+  if (body.action === 'devcatblock') {
+    const mac = normalizeMac(body.mac);
+    const p = mac && await d.prepare('SELECT * FROM playlists WHERE id = ? AND mac = ?').bind(Number(body.pid) || 0, mac).first();
+    if (!p) return fail('Lista não encontrada.');
+    const tipo = ['live', 'vod', 'series'].includes(body.tipo) ? body.tipo : '';
+    const itens = (Array.isArray(body.itens) ? body.itens : []).slice(0, 500).filter((x) => x && String(x.id || '') !== '');
+    if (!tipo || !itens.length) return fail('Escolha pelo menos uma categoria.');
+    const sig = assinaturaLista(p), t = now();
+    await d.batch(itens.map((x) => body.on
+      ? d.prepare('INSERT INTO device_cat_block (mac, sig, tipo, cat_id, cat, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(mac, sig, tipo, cat_id) DO UPDATE SET cat = excluded.cat, at = excluded.at').bind(mac, sig, tipo, String(x.id).slice(0, 300), String(x.nome || '').slice(0, 120), t)
+      : d.prepare('DELETE FROM device_cat_block WHERE mac = ? AND sig = ? AND tipo = ? AND cat_id = ?').bind(mac, sig, tipo, String(x.id).slice(0, 300))));
+    const nomeTipo = { live: 'canais', vod: 'filmes', series: 'séries' }[tipo];
+    const qual = itens.length === 1 ? `"${String(itens[0].nome || itens[0].id).slice(0, 60)}"` : `${itens.length} categorias`;
+    await logEvent(env, request, 'aparelho', `${body.on ? 'Ocultou' : 'Mostrou'} ${qual} de ${nomeTipo}`, mac);
+    return json({ ok: true });
+  }
   if (body.action === 'adultblock') {
     const mac = normalizeMac(body.mac);
     if (!mac) return fail('Aparelho inválido.');
@@ -441,7 +496,7 @@ export async function onRequestPost({ request, env }) {
   if (body.action === 'devicedel') {
     const mac = normalizeMac(body.mac);
     if (!mac) return fail('Aparelho inválido.');
-    await d.batch(['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'device_status', 'devices']
+    await d.batch(['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'device_status', 'watch_log', 'device_cat_block', 'devices']
       .map((t) => d.prepare(`DELETE FROM ${t} WHERE mac = ?`).bind(mac)));
     await logEvent(env, request, 'aparelho', 'Removeu o aparelho (listas e backups apagados)', mac);
     return json({ ok: true });
