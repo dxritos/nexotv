@@ -121,17 +121,19 @@ const PASTA_CACHE = FS.documentDirectory ? FS.documentDirectory + 'catalogo/' : 
 const usaArquivo = Platform.OS !== 'web' && !!PASTA_CACHE;
 const arquivoCache = (chave: string) => PASTA_CACHE + chave.replace(/[^\w-]/g, '_') + '.json';
 
+// itens de cada categoria ficam só no arquivo: na memória já fica o catálogo montado (evita guardar tudo em dobro)
+const soArquivo = (chave: string) => usaArquivo && /_itens_\w+_c/.test(chave);
 async function lerCache<T>(chave: string): Promise<Guardado<T> | null> {
   if (memoria.has(chave)) return memoria.get(chave)!;
   let g: Guardado<T> | null = null;
   if (usaArquivo) {
     try { g = JSON.parse(await FS.readAsStringAsync(arquivoCache(chave))); } catch { g = null; }
   } else g = await ler<Guardado<T> | null>(`c_${chave}`, null);
-  if (g) memoria.set(chave, g);
+  if (g && !soArquivo(chave)) memoria.set(chave, g);
   return g;
 }
 async function gravarCache<T>(chave: string, g: Guardado<T>) {
-  memoria.set(chave, g);
+  if (!soArquivo(chave)) memoria.set(chave, g);
   if (usaArquivo) {
     try {
       await FS.makeDirectoryAsync(PASTA_CACHE, { intermediates: true }).catch(() => {});

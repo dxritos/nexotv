@@ -7,6 +7,7 @@ import { InteractionManager, Platform } from 'react-native';
 import { lerPrefs, type Item, type Lista, type Recente } from './armazem';
 import { listaTmdb, meta } from './site';
 import { adulto, catalogoCompleto, categorias, completoNaMemoria } from './xtream';
+import { listaLeve } from './rastro';
 
 export type Fileira = { id: string; titulo: string; itens: Item[] };
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -38,6 +39,8 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
     const t = setTimeout(() => InteractionManager.runAfterInteractions(async () => {
       try {
         const oc = await esconderAdulto();
+        // lista que já fez o app fechar por falta de memória: Início sem as fileiras do catálogo
+        if (await listaLeve(lista.id)) { if (vivo) { setFileiras([]); setEstado('pronto'); } return; }
         const temNaMemoria = !!(completoNaMemoria(lista, 'vod') && completoNaMemoria(lista, 'series'));
         if (!temNaMemoria && !(await podeBaixar())) { if (vivo) setEstado('semWifi'); return; }
         if (vivo && !temNaMemoria) setEstado('montando');
@@ -45,7 +48,7 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
           const m = completoNaMemoria(lista, tipo);
           if (m) return m;
           const cs = (await categorias(lista, tipo)).filter((c) => !oc || !adulto(c.nome));
-          return catalogoCompleto(lista, tipo, cs);
+          return catalogoCompleto(lista, tipo, cs, undefined, 30000);
         };
         const vod = await pegar('vod');
         if (!vivo) return;

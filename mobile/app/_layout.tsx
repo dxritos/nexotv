@@ -10,6 +10,8 @@ import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AvisoAtualizacao from '@/components/AvisoAtualizacao';
+import { conferirFechamento } from '@/lib/rastro';
+import { SITE } from '@/lib/site';
 import MiniPlayer from '@/components/MiniPlayer';
 import PinModal from '@/components/PinModal';
 import { AppProvider } from '@/lib/contexto';
@@ -50,6 +52,7 @@ export default function Raiz() {
   useEffect(() => {
     if (Platform.OS === 'android') NavigationBar.setVisibilityAsync('hidden').catch(() => {});
     iniciarDownloads();
+    conferirFechamento(SITE);
     if (Platform.OS === 'web') return;
     prepararNotificacoes();
     registrarNovidades();

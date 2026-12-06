@@ -1,6 +1,7 @@
 // Catálogo da lista: API Xtream direto do celular (sem passar pelo site). M3U simples vira "ao vivo".
 import { cache, type Item, type Lista, type Tipo } from './armazem';
 import { bloqueadasDa, ocultosDa } from './bloqueios';
+import { anotar, limparRastro } from './rastro';
 
 export type Conta = { base: string; user: string; pass: string } | null;
 export type Categoria = { id: string; nome: string };
@@ -118,26 +119,41 @@ const completos = new Map<string, { ids: string; itens: Item[] }>();
 const montando = new Map<string, Promise<Item[]>>();
 const folga = () => new Promise<void>((r) => setTimeout(r, 0));
 export const completoNaMemoria = (l: Lista, tipo: Tipo) => completos.get(chaveItens(l, tipo))?.itens || null;
-export function catalogoCompleto(l: Lista, tipo: Tipo, cats: Categoria[], aoAvancar?: (feitas: number, total: number) => void): Promise<Item[]> {
+// teto de itens por tipo na memória: acima disso celulares mais simples fecham o app (o resto segue por categoria)
+export const TETO_ITENS = 60000;
+let montagens = 0;
+export function catalogoCompleto(l: Lista, tipo: Tipo, cats: Categoria[], aoAvancar?: (feitas: number, total: number) => void, teto = TETO_ITENS): Promise<Item[]> {
   const k = chaveItens(l, tipo);
   const ids = cats.map((c) => c.id).join(','); // mudou o conjunto de categorias (ex.: mostrar adulto): monta de novo
   const pronto = completos.get(k);
   if (pronto && pronto.ids === ids) return Promise.resolve(pronto.itens);
-  const mk = k + '|' + ids.length + '|' + cats.length;
+  const mk = k + '|' + ids.length + '|' + cats.length + '|' + teto;
   if (montando.has(mk)) return montando.get(mk)!;
+  let contou = false;
   const p = (async () => {
     try {
       if (!contaDa(l)) return itens(l, tipo);
       const todos: Item[] = [];
-      let feitas = 0;
+      let feitas = 0, cortou = false;
+      const nomeTipo = tipo === 'vod' ? 'filmes' : tipo === 'series' ? 'séries' : 'canais';
+      montagens += 1; contou = true;
+      anotar({ lista: String(l.id), nome: l.name, etapa: `${nomeTipo}, começando`, itens: 0 }, true);
       // 3 pedidos por vez na rede; o processamento de cada um é pequeno e intercalado com pausas
-      for (let i = 0; i < cats.length; i += 3) {
+      for (let i = 0; i < cats.length && !cortou; i += 3) {
         const lote = await Promise.all(cats.slice(i, i + 3).map((c) => itensDaCategoria(l, tipo, c.id).catch(() => [] as Item[])));
-        for (const it of lote) { for (const x of it) todos.push(x); feitas += 1; aoAvancar?.(feitas, cats.length); await folga(); }
+        for (const it of lote) {
+          for (const x of it) { if (todos.length >= teto) { cortou = true; break; } todos.push(x); }
+          feitas += 1; aoAvancar?.(feitas, cats.length); await folga();
+        }
+        anotar({ lista: String(l.id), nome: l.name, etapa: `${nomeTipo}, categoria ${feitas} de ${cats.length}`, itens: todos.length });
       }
-      completos.set(k, { ids, itens: todos });
+      if (cortou) aoAvancar?.(cats.length, cats.length);
+      if (teto === TETO_ITENS) completos.set(k, { ids, itens: todos }); // com teto menor (Início) não vira o "Todos"
       return todos;
-    } finally { montando.delete(mk); }
+    } finally {
+      montando.delete(mk);
+      if (contou) { montagens -= 1; if (montagens <= 0) { montagens = 0; limparRastro(); } }
+    }
   })();
   montando.set(mk, p);
   return p;
