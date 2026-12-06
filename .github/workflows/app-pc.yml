@@ -1,0 +1,70 @@
+# Gera o instalador do NexoTV para Windows (desktop/) nos servidores do GitHub.
+# Rodar: aba Actions → "App PC (Windows)" → Run workflow. O instalador aparece em "Artifacts" no fim.
+# Também roda sozinho quando muda algo em desktop/ no main.
+# O instalador leva junto: as telas do app (export web de mobile/) e o mpv (player completo, para .ts/AC3/HEVC).
+name: App PC (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/app-pc.yml']
+
+concurrency:
+  group: app-pc
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            mobile/package-lock.json
+            desktop/package-lock.json
+
+      - name: Telas do app (export web)
+        working-directory: mobile
+        run: |
+          npm ci
+          npx expo export -p web --output-dir ../desktop/web
+
+      # mpv já compilado para Windows (shinchiro/mpv-winbuild-cmake). Se falhar, o app sai sem ele
+      # e avisa "o player completo não veio nesta instalação" — o resto funciona.
+      - name: Player completo (mpv)
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p mpv
+          url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest \
+            | jq -r '[.assets[] | select(.name | test("^mpv-x86_64-[0-9]{8}-git-[0-9a-f]+\\.7z$"))][0].browser_download_url // empty')
+          if [ -z "$url" ]; then echo "::warning::mpv não encontrado; instalador sai sem o player completo"; exit 0; fi
+          echo "baixando $url"
+          curl -fsSL -o mpv.7z "$url" && 7z x -y -ompv mpv.7z > /dev/null && rm mpv.7z
+          ls mpv
+          test -f mpv/mpv.exe || echo "::warning::mpv.exe não veio no pacote"
+
+      - name: Instalador
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci
+          npx electron-builder --win nsis --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexoTV-Windows
+          path: desktop/dist/*.exe
+          if-no-files-found: error
+          retention-days: 30

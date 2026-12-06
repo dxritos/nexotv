@@ -5,6 +5,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { CHEIO } from '@/lib/pc';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -164,7 +165,7 @@ export default function AoVivo() {
 
       <View style={s.colMini}>
         <Pressable onPress={() => sel && telaCheia(sel)} style={s.mini}>
-          {sel ? <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} /> : (
+          {sel ? <VideoView player={player} style={[StyleSheet.absoluteFill, CHEIO]} contentFit="contain" nativeControls={false} /> : (
             <View style={s.miniVazio}><Ionicons name="tv-outline" size={28} color={COR.apagado} /><Text style={s.miniVazioTxt}>Escolha um canal</Text></View>
           )}
           {sel ? <View style={s.aoVivo}><Text style={s.aoVivoTxt}>AO VIVO</Text></View> : null}

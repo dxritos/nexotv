@@ -3,6 +3,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, usePathname } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { CHEIO } from '@/lib/pc';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { guardarPosicao } from '@/lib/armazem';
@@ -58,7 +59,7 @@ function Janela({ mini }: { mini: NonNullable<Mini> }) {
     <View style={s.caixa} pointerEvents="box-none">
       <View style={s.janela}>
         <Pressable onPress={expandir} style={s.video} accessibilityLabel="Voltar para tela cheia">
-          <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />
+          <VideoView player={player} style={[StyleSheet.absoluteFill, CHEIO]} contentFit="cover" nativeControls={false} />
           {carregando && !falhou ? <View style={s.centro}><ActivityIndicator color="#FFF" /></View> : null}
           {falhou ? <View style={s.centro}><Text style={s.falha}>Não deu para continuar aqui.{'\n'}Toque para abrir em tela cheia.</Text></View> : null}
           {live ? <View style={s.aoVivo}><Text style={s.aoVivoTxt}>AO VIVO</Text></View> : null}

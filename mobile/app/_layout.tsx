@@ -68,7 +68,17 @@ export default function Raiz() {
     if (Platform.OS === 'android') NavigationBar.setVisibilityAsync('hidden').catch(() => {});
     iniciarDownloads();
     conferirFechamento(SITE);
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web') {
+      // PC/navegador: Esc volta uma tela (o player trata o Esc dele)
+      const esc = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || location.pathname.startsWith('/player')) return;
+        const t = (e.target as HTMLElement | null)?.tagName;
+        if (t === 'INPUT' || t === 'TEXTAREA') { (e.target as HTMLElement).blur(); return; }
+        if (router.canGoBack()) router.back();
+      };
+      window.addEventListener('keydown', esc);
+      return () => window.removeEventListener('keydown', esc);
+    }
     prepararNotificacoes();
     registrarNovidades();
     ligarBackupAutomatico();

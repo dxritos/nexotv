@@ -1,0 +1,144 @@
+// NexoTV para Windows: janela Electron com as mesmas telas do app do celular (export web do Expo).
+// Vídeo: o próprio Chromium toca HLS/mp4/mkv; o que ele não toca (.ts, som AC3, HEVC) vai para o mpv embutido.
+const { app, BrowserWindow, protocol, net, ipcMain, shell, Menu, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const netNode = require('net');
+const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks'); // para saber se o vídeo tem som que o Chromium não decodifica
+// alguns servidores IPTV recusam navegadores "estranhos": tira Electron/NexoTV do user-agent
+app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|nexotv-pc|NexoTV)\/\S+/gi, '');
+app.setAppUserModelId('br.app.farias.nexotv');
+
+const WEB = path.join(__dirname, 'web');
+const CONFIG = () => path.join(app.getPath('userData'), 'janela.json');
+let win = null;
+
+function lerConfig() { try { return JSON.parse(fs.readFileSync(CONFIG(), 'utf8')); } catch { return {}; } }
+function gravarConfig(c) { try { fs.writeFileSync(CONFIG(), JSON.stringify(c)); } catch { /* sem disco: ignora */ } }
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
+function criarJanela() {
+  const c = lerConfig();
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  win = new BrowserWindow({
+    width: Math.min(c.w || 1280, area.width), height: Math.min(c.h || 780, area.height), x: c.x, y: c.y,
+    minWidth: 900, minHeight: 560, backgroundColor: '#08090D', title: 'NexoTV', show: false, autoHideMenuBar: true,
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      // listas IPTV são http e não mandam CORS: sem isto nada carrega (o app só abre as próprias telas)
+      webSecurity: false, allowRunningInsecureContent: true,
+      contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+      zoomFactor: c.zoom || 1.15, // letras um pouco maiores que no celular: tela vista mais de longe
+    },
+  });
+  if (c.max) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  const salvar = () => {
+    if (!win || win.isDestroyed() || win.isFullScreen()) return;
+    const b = win.getNormalBounds();
+    gravarConfig({ ...lerConfig(), w: b.width, h: b.height, x: b.x, y: b.y, max: win.isMaximized() });
+  };
+  win.on('close', salvar);
+
+  // atalhos da janela: F11 tela cheia, Ctrl +/-/0 tamanho das letras
+  win.webContents.on('before-input-event', (e, i) => {
+    if (i.type !== 'keyDown') return;
+    if (i.key === 'F11') { e.preventDefault(); win.setFullScreen(!win.isFullScreen()); return; }
+    if (i.control && ['=', '+', '-', '0'].includes(i.key)) {
+      e.preventDefault();
+      const z = win.webContents.getZoomFactor();
+      const n = i.key === '0' ? 1.15 : Math.max(0.8, Math.min(1.8, z + (i.key === '-' ? -0.1 : 0.1)));
+      win.webContents.setZoomFactor(n); gravarConfig({ ...lerConfig(), zoom: n });
+    }
+    if (i.control && i.shift && i.key.toLowerCase() === 'i') win.webContents.toggleDevTools();
+  });
+  win.on('enter-full-screen', () => win.webContents.send('tela-cheia', true));
+  win.on('leave-full-screen', () => win.webContents.send('tela-cheia', false));
+
+  // só as telas do próprio app abrem na janela; links (trailer, site) vão para o navegador
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+
+  win.loadURL('app://nexo/');
+}
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
+  // telas do app: arquivo existe → serve; senão → index.html (rotas do expo-router)
+  protocol.handle('app', (req) => {
+    const p = decodeURIComponent(new URL(req.url).pathname);
+    let f = path.normalize(path.join(WEB, p));
+    if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, 'index.html');
+    return net.fetch(pathToFileURL(f).toString());
+  });
+  criarJanela();
+});
+app.on('window-all-closed', () => app.quit());
+
+// ---------- ponte com as telas ----------
+ipcMain.handle('tela-cheia', (_e, ligar) => { if (win) win.setFullScreen(ligar == null ? !win.isFullScreen() : !!ligar); return win ? win.isFullScreen() : false; });
+ipcMain.handle('versao', () => app.getVersion());
+
+// ---------- mpv (player completo) ----------
+function caminhoMpv() {
+  const exe = process.platform === 'win32' ? 'mpv.exe' : 'mpv';
+  const cands = [path.join(process.resourcesPath || '', 'mpv', exe), path.join(__dirname, 'mpv', exe)];
+  if (process.platform !== 'win32') cands.push('/usr/bin/mpv', '/usr/local/bin/mpv'); // só para testar fora do Windows
+  return cands.find((c) => fs.existsSync(c)) || null;
+}
+ipcMain.handle('mpv-disponivel', () => !!caminhoMpv());
+
+let mpvAtual = null;
+ipcMain.handle('mpv', (_e, o) => new Promise((resolve) => {
+  const exe = caminhoMpv();
+  if (!exe) return resolve({ ok: false, erro: 'O player completo não veio nesta instalação.' });
+  if (!o || typeof o.url !== 'string' || !/^(https?|file):/i.test(o.url)) return resolve({ ok: false, erro: 'Endereço inválido.' });
+  if (mpvAtual) { try { mpvAtual.kill(); } catch { /* já fechou */ } }
+  const nome = `nexotv-mpv-${process.pid}-${Date.now()}`;
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\${nome}` : path.join(require('os').tmpdir(), `${nome}.sock`);
+  const titulo = String(o.titulo || 'NexoTV').replace(/[\r\n]/g, ' ').slice(0, 200);
+  const args = [
+    '--fs', '--force-window=immediate', '--keep-open=no', '--osc=yes', '--hwdec=auto-safe',
+    `--title=${titulo}`, `--force-media-title=${titulo}`, `--input-ipc-server=${pipe}`,
+    '--slang=pt-BR,pt,por', '--alang=pt-BR,pt,por', '--sub-auto=fuzzy',
+    '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
+  ];
+  if (o.inicio > 0) args.push(`--start=${Math.floor(o.inicio)}`);
+  if (typeof o.legenda === 'string' && /^(https?|file):/i.test(o.legenda)) args.push(`--sub-file=${o.legenda}`);
+  args.push('--', o.url);
+  const filho = spawn(exe, args, { windowsHide: false, stdio: 'ignore' });
+  mpvAtual = filho;
+  let pos = 0, dur = 0, sock = null, buf = '';
+  // pergunta a posição a cada 2 s pelo pipe do mpv (para salvar "onde parou")
+  const tick = setInterval(() => {
+    if (!sock) {
+      sock = netNode.connect(pipe);
+      sock.on('data', (d) => {
+        buf += d.toString();
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const linha = buf.slice(0, i); buf = buf.slice(i + 1);
+          try { const m = JSON.parse(linha); if (m.request_id === 1 && typeof m.data === 'number') pos = m.data; if (m.request_id === 2 && typeof m.data === 'number') dur = m.data; } catch { /* linha parcial */ }
+        }
+      });
+      sock.on('error', () => { sock = null; });
+      sock.on('close', () => { sock = null; });
+      return;
+    }
+    sock.write('{"command":["get_property","time-pos"],"request_id":1}\n{"command":["get_property","duration"],"request_id":2}\n');
+  }, 2000);
+  filho.on('error', (err) => { clearInterval(tick); mpvAtual = null; resolve({ ok: false, erro: err.message }); });
+  filho.on('exit', () => {
+    clearInterval(tick); if (sock) sock.destroy(); mpvAtual = null;
+    if (win) { win.show(); win.focus(); }
+    resolve({ ok: true, pos, dur });
+  });
+}));

@@ -1,0 +1,11 @@
+// Ponte mínima entre as telas e o Windows: tela cheia e o player completo (mpv). Nada mais é exposto.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('nexo', {
+  desktop: true,
+  telaCheia: (ligar) => ipcRenderer.invoke('tela-cheia', ligar),
+  aoMudarTelaCheia: (cb) => { const f = (_e, v) => cb(!!v); ipcRenderer.on('tela-cheia', f); return () => ipcRenderer.removeListener('tela-cheia', f); },
+  mpvDisponivel: () => ipcRenderer.invoke('mpv-disponivel'),
+  mpv: (o) => ipcRenderer.invoke('mpv', o),
+  versao: () => ipcRenderer.invoke('versao'),
+});

@@ -11,6 +11,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import { CHEIO } from '@/lib/pc';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
@@ -26,6 +27,7 @@ import { avisoLimite } from '@/lib/xtream';
 import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
+import { ehPC, pc, precisaMpv, videoDaTela } from '@/lib/pc';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -79,6 +81,12 @@ export default function Player() {
   const [cadeado, setCadeado] = useState(false); // cadeado visível enquanto bloqueado
   const [dicaSinc, setDicaSinc] = useState(false); // depois de um salto grande com legenda: "ficou fora?"
   const [toque2, setToque2] = useState<'' | 'esq' | 'dir'>('');
+  const [noMpv, setNoMpv] = useState(false); // PC: vídeo aberto no player completo (mpv)
+  const noMpvRef = useRef(false);
+  const [dicaMpv, setDicaMpv] = useState<'' | 'som' | 'imagem' | 'erro'>('');
+  const jaAvisouMpv = useRef(false);
+  const comecou = useRef(false); // web: o play() da criação se perde antes do <video> existir
+  const [telaCheia, setTelaCheia] = useState(false);
   const [rapido, setRapido] = useState(false); // segurando a tela: 2×
   const [toqueSoma, setToqueSoma] = useState(10); // toques seguidos somam: +10, +20, +30…
   const { width: larg, height: alt } = useWindowDimensions();
@@ -129,7 +137,7 @@ export default function Player() {
   // ao trocar de faixa: posição salva, "continuar assistindo", favorito
   useEffect(() => {
     if (!faixa || !lista) return;
-    tentativas.current = 0;
+    tentativas.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
     setCardProx(''); setMsg(''); setCarregando(true); setPos(0); setDur(0);
     (async () => {
       // progresso desta lista; se não tiver, o do mesmo título visto em outra lista
@@ -158,12 +166,16 @@ export default function Player() {
     const st = player.addListener('statusChange', ({ status: s, error }) => {
       if (s === 'readyToPlay') {
         setCarregando(false); setMsg(''); tentativas.current = 0;
+        if (Platform.OS === 'web' && !comecou.current) { comecou.current = true; if (!player.playing) player.play(); }
         if (retomar.current > 0) { player.currentTime = retomar.current; retomar.current = 0; }
         if (!live && prefs.current?.velocidade) player.playbackRate = prefs.current.velocidade;
         escolherTrilhas();
       } else if (s === 'loading') setCarregando(true);
       else if (s === 'error') {
         if (saindo.current) return;
+        // PC: formato que o Chromium não toca (.ts, codec) → player completo direto, sem ficar reconectando
+        const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado
+        if (pc && faixa && (precisaMpv(faixa.url) || cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) { abrirNoMpv(); return; }
         // 1ª falha: confere o limite de telas da conta antes de insistir
         if (tentativas.current === 0 && lista && !arquivoDe(faixa?.url || '')) {
           avisoLimite(lista).then((a) => {
@@ -181,6 +193,7 @@ export default function Player() {
         } else {
           setCarregando(false);
           setMsg(live ? 'Este canal está fora do ar agora. Escolha outro em Canais.' : `Não foi possível reproduzir. ${error?.message || ''}`);
+          if (pc) setDicaMpv('erro');
         }
       }
     });
@@ -215,6 +228,16 @@ export default function Player() {
         if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => (c === '' ? 'mostrar' : c));
       }
       if (live && ciclo % 30 === 0) setTick((t) => t + 1);
+      // PC: som AC3/DTS ou imagem HEVC que o Chromium não decodifica → oferece o player completo
+      if (pc && !jaAvisouMpv.current && player.playing && ciclo >= 6) {
+        const v: any = videoDaTela();
+        if (v && v.readyState >= 2) {
+          // faixa de som que o Chromium não decodifica nem aparece em audioTracks: vídeo andando e 0 bytes de som
+          const semSom = v.webkitAudioDecodedByteCount === 0 && v.webkitVideoDecodedByteCount > 0;
+          const semImg = !live && v.videoWidth === 0 && (v.videoTracks?.length || 0) > 0;
+          if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); }
+        }
+      }
       if (ciclo % 60 === 1) status('player', { k: faixa.tipo, t: faixa.titulo, s: faixa.sub, pos: Math.floor(p), dur: Math.floor(d), paused: !player.playing });
     }, 1000);
     return () => clearInterval(id);
@@ -339,6 +362,29 @@ export default function Player() {
     status('home', null);
     router.back();
   }
+  // PC: abre no mpv; ao fechar a janela dele, salva onde parou e volta para a tela anterior
+  const abrirNoMpv = async () => {
+    if (!pc || !faixa || noMpvRef.current) return;
+    noMpvRef.current = true;
+    const f = faixa;
+    const inicio = live ? 0 : player.currentTime || retomar.current || 0;
+    saindo.current = true; // o player embutido para de reconectar e solta a conexão com o servidor
+    try { player.pause(); player.replace(null); } catch { /* ok */ }
+    setNoMpv(true); setDicaMpv(''); setMsg(''); setCarregando(false);
+    const r = await pc.mpv({ url: f.url, titulo: [f.titulo, f.sub].filter(Boolean).join(' · '), inicio });
+    if (!r.ok) { noMpvRef.current = false; setNoMpv(false); setMsg(r.erro || 'Não foi possível abrir o player completo.'); return; }
+    if (lista && !live && r.pos) {
+      const p0 = Math.floor(r.pos), d0 = Math.floor(r.dur || 0);
+      guardarPosicao(lista.id, f.url, p0, d0); salvarPosicaoG(chaveFaixa(f), p0, d0);
+      if (d0 > 0 && d0 - p0 < 120) { marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f)); }
+    }
+    status('home', null);
+    router.back();
+  };
+  const alternarTelaCheia = () => {
+    if (pc) pc.telaCheia();
+    else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
+  };
   const pausar = () => { if (player.playing) player.pause(); else player.play(); mostrarUi(!player.playing ? false : true); };
   const pular = (s: number, semUi = false) => { player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
   const trocarCanal = (d: number) => { const f = avancar(d); if (f) setFaixa(f); };
@@ -390,7 +436,7 @@ export default function Player() {
 
   // ---------- gestos sobre o vídeo ----------
   const ult = useRef<any>({});
-  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular, travado, dur, vel };
+  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular, travado, dur, vel, pausar, mostrarUi, sair, painel, setPainel, alternarTelaCheia, telaCheia, pc: ehPC, faixa };
   const soltarRapido = () => { const G = g.current; clearTimeout(G.tRap); if (!G.rap) return; G.rap = false; player.playbackRate = ult.current.vel || 1; setRapido(false); };
   const g = useRef({ x0: 0, modo: '' as '' | 'brilho' | 'volume' | 'busca', v0: 0, alvo: 0, tc: null as any, ultimoToque: 0, lado: '', serie: 0, tSerie: 0, rap: false, tRap: null as any, timer: null as any, t2: null as any, t3: null as any });
   const pan = useRef(PanResponder.create({
@@ -419,6 +465,7 @@ export default function Player() {
           G.modo = 'busca'; G.v0 = player.currentTime || 0; G.alvo = G.v0; setBusca2({ de: G.v0, para: G.v0 });
           return;
         }
+        if (c.pc) return; // PC: sem brilho; volume pela roda do mouse/setas
         if (Math.abs(st.dy) < 14 || Math.abs(st.dy) < Math.abs(st.dx) * 1.5) return;
         G.modo = G.x0 < c.larg / 2 ? 'brilho' : 'volume';
         G.v0 = G.modo === 'brilho' ? brilho.current : Platform.OS === 'web' ? (player.muted ? 0 : player.volume) : volSistema.current;
@@ -442,6 +489,15 @@ export default function Player() {
       if (G.modo === 'busca') { G.modo = ''; player.currentTime = G.alvo; setPos(G.alvo); setBusca2(null); return; }
       if (G.modo) { G.modo = ''; G.t3 = setTimeout(() => setGesto(null), 700); return; }
       if (Math.abs(st.dx) > 14 || Math.abs(st.dy) > 14) return;
+      // PC: clique = pausar (canal: mostra os controles); duplo clique = tela cheia
+      if (c.pc) {
+        const ag = Date.now();
+        clearTimeout(G.timer);
+        if (ag - G.ultimoToque < 300) { G.ultimoToque = 0; c.alternarTelaCheia(); return; }
+        G.ultimoToque = ag;
+        G.timer = setTimeout(() => { const u = ult.current; if (u.live) u.alternarUi(); else { u.pausar(); } }, 260);
+        return;
+      }
       const lado = G.x0 < c.larg / 2 ? 'esq' : 'dir';
       const agora = Date.now();
       // já num toque duplo: cada toque a mais no mesmo lado soma 10 s (até 0,7 s entre toques)
@@ -461,6 +517,41 @@ export default function Player() {
     },
   })).current;
 
+  // PC / navegador: teclado e mouse
+  const mudarVolume = (d: number) => {
+    const v = Math.max(0, Math.min(1, (player.muted ? 0 : player.volume) + d));
+    player.volume = v; player.muted = v === 0;
+    setGesto({ tipo: 'volume', v }); clearTimeout(g.current.t3); g.current.t3 = setTimeout(() => setGesto(null), 900);
+  };
+  const atalhos = useRef<any>({});
+  atalhos.current = { mudarVolume, trocarCanal, abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    let ultMov = 0;
+    const tecla = (e: KeyboardEvent) => {
+      const alvo = e.target as HTMLElement | null;
+      if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA')) return;
+      const c = ult.current, a = atalhos.current, k = e.key;
+      if (c.travado || noMpvRef.current) return;
+      if (k === ' ' || k === 'k' || k === 'K') { e.preventDefault(); if (c.live) c.alternarUi(); else c.pausar(); }
+      else if (k === 'ArrowRight' || k === 'ArrowLeft') { e.preventDefault(); if (c.live) a.trocarCanal(k === 'ArrowRight' ? 1 : -1); else c.pular(k === 'ArrowRight' ? 10 : -10); }
+      else if (k === 'ArrowUp' || k === 'ArrowDown') { e.preventDefault(); a.mudarVolume(k === 'ArrowUp' ? 0.1 : -0.1); }
+      else if (k === 'PageUp' || k === 'PageDown') { e.preventDefault(); if (c.live) a.trocarCanal(k === 'PageDown' ? 1 : -1); }
+      else if (k === 'f' || k === 'F') c.alternarTelaCheia();
+      else if (k === 'm' || k === 'M') { player.muted = !player.muted; a.mudarVolume(0); }
+      else if (k === 'n' || k === 'N') a.abrirProx();
+      else if (k === 'Escape') { e.preventDefault(); if (c.painel) c.setPainel(''); else if (c.telaCheia) c.alternarTelaCheia(); else c.sair(); }
+    };
+    const mover = () => { const t = Date.now(); if (t - ultMov > 250) { ultMov = t; if (!ult.current.travado) ult.current.mostrarUi(); } };
+    const roda = (e: WheelEvent) => { if (ult.current.painel || noMpvRef.current) return; // painel aberto: a roda rola a lista
+      atalhos.current.mudarVolume(e.deltaY < 0 ? 0.05 : -0.05); };
+    window.addEventListener('keydown', tecla);
+    window.addEventListener('mousemove', mover);
+    window.addEventListener('wheel', roda, { passive: true });
+    const tira = pc ? pc.aoMudarTelaCheia(setTelaCheia) : (() => { const f = () => setTelaCheia(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); })();
+    return () => { window.removeEventListener('keydown', tecla); window.removeEventListener('mousemove', mover); window.removeEventListener('wheel', roda); tira(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const epg = live && lista && faixa ? epgDe(lista, faixa.item.id, 4, () => setTick((t) => t + 1)) : null;
   const { agora, proximo } = agoraEProximo(epg);
   const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
@@ -475,10 +566,10 @@ export default function Player() {
   const prox = proxima();
 
   return (
-    <View style={s.tela}>
+    <View style={[s.tela, ehPC && !ui && !painel ? ({ cursor: 'none' } as any) : null]}>
       <StatusBar hidden />
       <VideoView
-        ref={video} player={player} style={StyleSheet.absoluteFill} contentFit={AJUSTES[ajuste].fit} nativeControls={false}
+        ref={video} player={player} style={[StyleSheet.absoluteFill, CHEIO]} contentFit={AJUSTES[ajuste].fit} nativeControls={false}
         allowsPictureInPicture startsPictureInPictureAutomatically
         onPictureInPictureStart={() => { setPip(true); setPainel(''); setUi(false); }}
         onPictureInPictureStop={() => setPip(false)}
@@ -514,6 +605,23 @@ export default function Player() {
             <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { setDicaSinc(false); setPainel('sinc'); mostrarUi(true); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Sincronizar</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setDicaSinc(false)}><Text style={s.cardBtnTxt}>Está certa</Text></Pressable>
           </View>
+        </View>
+      ) : null}
+      {dicaMpv && !noMpv && !painel ? (
+        <View style={[s.dica, ui && { top: 84 }]}>
+          <Text style={s.dicaTit}>{dicaMpv === 'som' ? 'Sem som?' : dicaMpv === 'imagem' ? 'Sem imagem?' : 'Tentar no player completo?'}</Text>
+          <Text style={s.dicaSub}>{dicaMpv === 'erro' ? 'O player completo toca formatos que este não abre.' : 'Este vídeo usa um formato que o player embutido não toca. O player completo toca.'}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={abrirNoMpv} testID="abrir-mpv"><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Player completo</Text></Pressable>
+            <Pressable style={s.cardBtn} onPress={() => setDicaMpv('')}><Text style={s.cardBtnTxt}>Fechar</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
+      {noMpv ? (
+        <View style={[StyleSheet.absoluteFill, s.centro, { backgroundColor: '#000', gap: 8 }]}>
+          <Ionicons name="tv-outline" size={34} color={COR.roxoClaro} />
+          <Text style={s.dicaTit}>Tocando no player completo</Text>
+          <Text style={s.dicaSub}>Feche a janela do player (ou aperte Q) para voltar. O NexoTV guarda onde você parou.</Text>
         </View>
       ) : null}
       {rapido && !pip ? (
@@ -552,9 +660,14 @@ export default function Player() {
             </View>
             {live ? <View style={s.aoVivo}><Text style={s.aoVivoTxt}>AO VIVO</Text></View> : null}
             <View style={s.icones}>
-              <Pressable accessibilityLabel="Bloquear tela" testID="bloquear" hitSlop={6} onPress={() => { setTravado(true); setUi(false); setPainel(''); setCadeado(true); setTimeout(() => setCadeado(false), 2500); avisar('Tela bloqueada'); }} style={s.redondo}>
+              {ehPC ? (
+                <Pressable accessibilityLabel="Tela cheia" testID="tela-cheia" hitSlop={6} onPress={alternarTelaCheia} style={s.redondo}>
+                  <Ionicons name={telaCheia ? 'contract' : 'expand'} size={18} color="#FFF" />
+                </Pressable>
+              ) : null}
+              {ehPC ? null : <Pressable accessibilityLabel="Bloquear tela" testID="bloquear" hitSlop={6} onPress={() => { setTravado(true); setUi(false); setPainel(''); setCadeado(true); setTimeout(() => setCadeado(false), 2500); avisar('Tela bloqueada'); }} style={s.redondo}>
                 <Ionicons name="lock-open-outline" size={18} color="#FFF" />
-              </Pressable>
+              </Pressable>}
               <Pressable accessibilityLabel="Minimizar" testID="minimizar" hitSlop={6} onPress={minimizar} style={s.redondo}>
                 <Ionicons name="chevron-down" size={20} color="#FFF" />
               </Pressable>
