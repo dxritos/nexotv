@@ -1,7 +1,9 @@
 // Quando uma atualização (EAS Update) termina de baixar em segundo plano, oferece reiniciar na hora.
 import { Ionicons } from '@expo/vector-icons';
 import * as Updates from 'expo-updates';
-import { useState } from 'react';
+import { usePathname } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { pc } from '@/lib/pc';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
@@ -21,7 +23,30 @@ function Aviso() {
   );
 }
 
+// PC: telas novas baixadas do site em segundo plano (desktop/atualizar.js)
+function AvisoPC() {
+  const [pronta, setPronta] = useState(false);
+  const [fechado, setFechado] = useState(false);
+  const rota = usePathname();
+  useEffect(() => {
+    pc?.atualizacaoPendente?.().then((v) => v && setPronta(true)).catch(() => {});
+    return pc?.aoAtualizacaoPronta?.(() => setPronta(true));
+  }, []);
+  if (!pronta || fechado || rota.startsWith('/player')) return null; // não atrapalha quem está assistindo
+  return (
+    <View style={s.caixa} pointerEvents="box-none">
+      <View style={s.aviso}>
+        <Ionicons name="sparkles" size={16} color={COR.roxoClaro} />
+        <Text style={s.txt}>Nova versão do app pronta</Text>
+        <Pressable onPress={() => pc?.aplicarAtualizacao?.()} style={s.btn}><Text style={s.btnTxt}>Atualizar agora</Text></Pressable>
+        <Pressable onPress={() => setFechado(true)} hitSlop={10}><Ionicons name="close" size={16} color={COR.mudo} /></Pressable>
+      </View>
+    </View>
+  );
+}
+
 export default function AvisoAtualizacao() {
+  if (pc?.aoAtualizacaoPronta) return <AvisoPC />;
   if (Platform.OS === 'web' || __DEV__ || !Updates.isEnabled) return null;
   return <Aviso />;
 }

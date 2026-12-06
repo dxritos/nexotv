@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/app-pc.yml']
+    paths: ['desktop/**', 'tools/pc-web.sh', '.github/workflows/app-pc.yml']
 
 concurrency:
   group: app-pc
@@ -33,10 +33,9 @@ jobs:
             desktop/package-lock.json
 
       - name: Telas do app (export web)
-        working-directory: mobile
         run: |
-          npm ci
-          npx expo export -p web --output-dir ../desktop/web
+          (cd mobile && npm ci)
+          bash tools/pc-web.sh desktop/web
 
       # mpv já compilado para Windows (shinchiro/mpv-winbuild-cmake). Se falhar, o app sai sem ele
       # e avisa "o player completo não veio nesta instalação" — o resto funciona.

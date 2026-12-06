@@ -34,9 +34,10 @@ export async function onRequestGet({ request, env }) {
     // gravação opcional: se o limite diário do D1 acabou, o app abre mesmo assim
     await d.prepare('UPDATE devices SET last_seen = ? WHERE mac = ? AND last_seen < ?').bind(now(), mac, now() - 120).run().catch(() => {});
   }
-  // app de celular: aparece como "Celular" no painel (sem trocar o nome que o dono deu)
-  if (q.get('kind') === 'celular') {
-    await d.prepare(`INSERT INTO device_meta (mac, kind) VALUES (?, 'celular') ON CONFLICT(mac) DO UPDATE SET kind = 'celular' WHERE device_meta.kind <> 'celular'`).bind(mac).run().catch(() => {});
+  // app de celular/computador: aparece como "Celular" ou "Computador" no painel (sem trocar o nome que o dono deu)
+  const kind = ['celular', 'pc'].includes(q.get('kind')) ? q.get('kind') : '';
+  if (kind) {
+    await d.prepare(`INSERT INTO device_meta (mac, kind) VALUES (?, ?) ON CONFLICT(mac) DO UPDATE SET kind = excluded.kind WHERE device_meta.kind <> excluded.kind`).bind(mac, kind).run().catch(() => {});
   }
   // bloqueio de conteúdo adulto definido no painel (o celular esconde tudo e tira as opções)
   const f = await d.prepare('SELECT adult_block FROM device_flags WHERE mac = ?').bind(mac).first();

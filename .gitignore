@@ -2,3 +2,4 @@ out/
 node_modules/
 .wrangler/
 node_modules/
+site/public/pc/

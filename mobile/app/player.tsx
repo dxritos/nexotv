@@ -27,7 +27,7 @@ import { avisoLimite } from '@/lib/xtream';
 import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
-import { ehPC, pc, precisaMpv, videoDaTela } from '@/lib/pc';
+import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -87,6 +87,7 @@ export default function Player() {
   const jaAvisouMpv = useRef(false);
   const comecou = useRef(false); // web: o play() da criação se perde antes do <video> existir
   const [telaCheia, setTelaCheia] = useState(false);
+  const [diag, setDiag] = useState<string[] | null>(null); // PC: tecla I mostra quadros por segundo e a placa de vídeo
   const [rapido, setRapido] = useState(false); // segurando a tela: 2×
   const [toqueSoma, setToqueSoma] = useState(10); // toques seguidos somam: +10, +20, +30…
   const { width: larg, height: alt } = useWindowDimensions();
@@ -157,6 +158,7 @@ export default function Player() {
         try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
+    if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv(); return; }
     if (iniciado.current) { player.replace(fonte(faixa)); player.play(); }
     iniciado.current = true;
     mostrarUi();
@@ -524,7 +526,7 @@ export default function Player() {
     setGesto({ tipo: 'volume', v }); clearTimeout(g.current.t3); g.current.t3 = setTimeout(() => setGesto(null), 900);
   };
   const atalhos = useRef<any>({});
-  atalhos.current = { mudarVolume, trocarCanal, abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  atalhos.current = { mudarVolume, trocarCanal, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     let ultMov = 0;
@@ -540,6 +542,7 @@ export default function Player() {
       else if (k === 'f' || k === 'F') c.alternarTelaCheia();
       else if (k === 'm' || k === 'M') { player.muted = !player.muted; a.mudarVolume(0); }
       else if (k === 'n' || k === 'N') a.abrirProx();
+      else if (k === 'i' || k === 'I') a.alternarDiag();
       else if (k === 'Escape') { e.preventDefault(); if (c.painel) c.setPainel(''); else if (c.telaCheia) c.alternarTelaCheia(); else c.sair(); }
     };
     const mover = () => { const t = Date.now(); if (t - ultMov > 250) { ultMov = t; if (!ult.current.travado) ult.current.mostrarUi(); } };
@@ -551,6 +554,26 @@ export default function Player() {
     const tira = pc ? pc.aoMudarTelaCheia(setTelaCheia) : (() => { const f = () => setTelaCheia(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); })();
     return () => { window.removeEventListener('keydown', tecla); window.removeEventListener('mousemove', mover); window.removeEventListener('wheel', roda); tira(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const diagLigado = !!diag;
+  useEffect(() => {
+    if (!diagLigado) return;
+    let vivo = true, n = 0;
+    const v: any = videoDaTela();
+    const conta = () => { n++; if (vivo && v?.requestVideoFrameCallback) v.requestVideoFrameCallback(conta); };
+    if (v?.requestVideoFrameCallback) v.requestVideoFrameCallback(conta);
+    let gpu = '';
+    pc?.gpu().then((g) => { gpu = `Placa: ${g.placa || '?'} · decodificação ${g.decodificacao} · composição ${g.composicao}`; }).catch(() => {});
+    let q0 = v?.getVideoPlaybackQuality?.();
+    const t = setInterval(() => {
+      if (!v) return setDiag(['Sem vídeo na tela']);
+      const q = v.getVideoPlaybackQuality?.();
+      const perd = q && q0 ? `${q.droppedVideoFrames - q0.droppedVideoFrames} de ${q.totalVideoFrames - q0.totalVideoFrames}` : '?';
+      setDiag([`${n} quadros/s · perdidos ${perd}`, `Vídeo ${v.videoWidth}×${v.videoHeight} · som ${v.webkitAudioDecodedByteCount > 0 ? 'ok' : 'sem som'}`, gpu].filter(Boolean));
+      n = 0; q0 = q;
+    }, 1000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [diagLigado, faixa?.url]);
 
   const epg = live && lista && faixa ? epgDe(lista, faixa.item.id, 4, () => setTick((t) => t + 1)) : null;
   const { agora, proximo } = agoraEProximo(epg);
@@ -622,6 +645,11 @@ export default function Player() {
           <Ionicons name="tv-outline" size={34} color={COR.roxoClaro} />
           <Text style={s.dicaTit}>Tocando no player completo</Text>
           <Text style={s.dicaSub}>Feche a janela do player (ou aperte Q) para voltar. O NexoTV guarda onde você parou.</Text>
+        </View>
+      ) : null}
+      {diag ? (
+        <View pointerEvents="none" style={s.diag}>
+          {diag.map((l, i) => <Text key={i} style={s.diagTxt}>{l}</Text>)}
         </View>
       ) : null}
       {rapido && !pip ? (
@@ -915,6 +943,8 @@ const s = StyleSheet.create({
   buscaAlvo: { fontFamily: FONTE.texto, fontSize: 13, color: 'rgba(255,255,255,0.8)' },
   previa: { position: 'absolute', bottom: 58, width: 168, marginLeft: -84, alignItems: 'center', gap: 6 },
   previaTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
+  diag: { position: 'absolute', left: 16, top: 70, padding: 10, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.75)', gap: 2 },
+  diagTxt: { fontFamily: FONTE.texto, fontSize: 11.5, color: '#FFF' },
   rapido: { position: 'absolute', top: 18, alignSelf: 'center', height: 34, borderRadius: 17, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.6)' },
   rapidoTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF' },
   cadeado: { position: 'absolute', alignSelf: 'center', bottom: 28, height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.95)' },

@@ -3,6 +3,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { aparelho, avisarPrefs, type Lista } from './armazem';
 import { gravarBloqueios, gravarOcultos } from './bloqueios';
 import { esquecerCompletos } from './xtream';
+import { ehPC } from './pc';
+
+const TIPO = ehPC ? 'pc' : 'celular'; // app de Windows aparece como computador no painel
 
 export const SITE = 'https://nexotv.farias.app.br';
 
@@ -22,7 +25,7 @@ async function postJson(caminho: string, corpo: unknown) {
 // Registra o celular no 1º acesso e devolve as listas dele
 export async function buscarListas(): Promise<Lista[]> {
   const a = await aparelho();
-  const j = await getJson(`/api/device?mac=${encodeURIComponent(a.mac)}&key=${a.key}&kind=celular`);
+  const j = await getJson(`/api/device?mac=${encodeURIComponent(a.mac)}&key=${a.key}&kind=${TIPO}`);
   // bloqueio de conteúdo adulto definido no painel (fica guardado: vale mesmo sem internet)
   const novo = j.bloqueioAdulto ? '1' : '0';
   let mudou = false;
@@ -59,5 +62,5 @@ export async function metaTemporada(titulo: string, temporada: string): Promise<
 export type Tocando = { k: 'live' | 'vod' | 'episode'; t: string; s?: string; pos?: number; dur?: number; paused?: boolean } | null;
 export async function status(tela: string, tocando: Tocando) {
   const a = await aparelho();
-  postJson('/api/status', { mac: a.mac, key: a.key, screen: tela, playing: tocando, version: 'android', kind: 'celular' }).catch(() => {});
+  postJson('/api/status', { mac: a.mac, key: a.key, screen: tela, playing: tocando, version: ehPC ? 'pc' : 'android', kind: TIPO }).catch(() => {});
 }

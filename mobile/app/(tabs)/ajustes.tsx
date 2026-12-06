@@ -14,6 +14,7 @@ import { bloqueadoPeloPainel, bloquear, criarPin, pedirPin, removerPin, temPin }
 import { router } from 'expo-router';
 import { useApp } from '@/lib/contexto';
 import { SITE } from '@/lib/site';
+import { definirSempreMpv, ehPC, sempreMpv } from '@/lib/pc';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
 export default function Ajustes() {
@@ -22,6 +23,7 @@ export default function Ajustes() {
   const [msg, setMsg] = useState('');
   useEffect(() => { lerPrefs().then(setPrefs); }, []);
   const aviso = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2500); };
+  const [mpvSempre, setMpvSempre] = useState(sempreMpv());
   const mudar = async (k: 'autoProximo' | 'ocultarAdulto' | 'avisarEpisodios') => {
     // mostrar conteúdo adulto pede o PIN (se tiver)
     if (k === 'ocultarAdulto' && prefs.ocultarAdulto && !(await pedirPin('PIN para mostrar conteúdo adulto'))) return; const n = { ...prefs, [k]: !prefs[k] }; setPrefs(n); gravarPrefs(n); aviso('Preferência salva.'); };
@@ -77,6 +79,7 @@ export default function Ajustes() {
             <Text style={s.secao}>PREFERÊNCIAS</Text>
             <View style={s.grupo}>
               <Chave txt="Tocar o próximo episódio sozinho" on={prefs.autoProximo} onPress={() => mudar('autoProximo')} />
+              {ehPC ? <Chave txt="Abrir vídeos sempre no player completo" on={mpvSempre} onPress={() => { definirSempreMpv(!mpvSempre); setMpvSempre(!mpvSempre); }} div /> : null}
               {travado ? null : <Chave txt="Ocultar categorias adultas" on={prefs.ocultarAdulto} onPress={() => mudar('ocultarAdulto')} div />}
               {travado ? null : <View style={[s.linha, s.div]}>
                 <Ionicons name={comPin ? 'lock-closed' : 'lock-open-outline'} size={16} color={comPin ? COR.roxoClaro : COR.texto2} />

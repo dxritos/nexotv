@@ -6,15 +6,18 @@ const fs = require('fs');
 const netNode = require('net');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
+const atualizar = require('./atualizar');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks'); // para saber se o vídeo tem som que o Chromium não decodifica
+// vídeo pela placa de vídeo mesmo em placas/drivers que o Chromium põe na lista de bloqueio (senão decodifica no processador e trava)
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,D3D11VideoDecoderAV1');
 // alguns servidores IPTV recusam navegadores "estranhos": tira Electron/NexoTV do user-agent
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|nexotv-pc|NexoTV)\/\S+/gi, '');
 app.setAppUserModelId('br.app.farias.nexotv');
 
-const WEB = path.join(__dirname, 'web');
 const CONFIG = () => path.join(app.getPath('userData'), 'janela.json');
 let win = null;
 
@@ -74,18 +77,32 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   // telas do app: arquivo existe → serve; senão → index.html (rotas do expo-router)
   protocol.handle('app', (req) => {
+    const WEB = atualizar.pasta(); // telas embutidas ou a última atualização baixada do site
     const p = decodeURIComponent(new URL(req.url).pathname);
     let f = path.normalize(path.join(WEB, p));
     if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, 'index.html');
     return net.fetch(pathToFileURL(f).toString());
   });
   criarJanela();
+  // procura telas novas no site 10 s depois de abrir e a cada 4 h
+  const avisar = () => { if (win && !win.isDestroyed()) win.webContents.send('atualizacao-pronta'); };
+  setTimeout(() => atualizar.verificar(avisar), 10000);
+  setInterval(() => atualizar.verificar(avisar), 4 * 3600e3);
 });
 app.on('window-all-closed', () => app.quit());
 
 // ---------- ponte com as telas ----------
 ipcMain.handle('tela-cheia', (_e, ligar) => { if (win) win.setFullScreen(ligar == null ? !win.isFullScreen() : !!ligar); return win ? win.isFullScreen() : false; });
 ipcMain.handle('versao', () => app.getVersion());
+ipcMain.handle('atualizacao-pendente', () => atualizar.pendente());
+ipcMain.handle('aplicar-atualizacao', () => { if (atualizar.aplicar() && win) win.loadURL('app://nexo/'); });
+// diagnóstico do player (tecla I): o que a placa de vídeo está fazendo
+ipcMain.handle('gpu', async () => {
+  const st = app.getGPUFeatureStatus();
+  let placa = '';
+  try { const i = await app.getGPUInfo('basic'); const g = (i.gpuDevice || []).find((x) => x.active) || (i.gpuDevice || [])[0]; placa = g ? `${g.vendorId}:${g.deviceId} driver ${g.driverVersion || '?'}` : ''; } catch { /* sem info */ }
+  return { decodificacao: st.video_decode, composicao: st.gpu_compositing, webgl: st.webgl, placa };
+});
 
 // ---------- mpv (player completo) ----------
 function caminhoMpv() {

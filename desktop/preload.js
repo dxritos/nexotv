@@ -8,4 +8,8 @@ contextBridge.exposeInMainWorld('nexo', {
   mpvDisponivel: () => ipcRenderer.invoke('mpv-disponivel'),
   mpv: (o) => ipcRenderer.invoke('mpv', o),
   versao: () => ipcRenderer.invoke('versao'),
+  gpu: () => ipcRenderer.invoke('gpu'),
+  atualizacaoPendente: () => ipcRenderer.invoke('atualizacao-pendente'),
+  aoAtualizacaoPronta: (cb) => { const f = () => cb(); ipcRenderer.on('atualizacao-pronta', f); return () => ipcRenderer.removeListener('atualizacao-pronta', f); },
+  aplicarAtualizacao: () => ipcRenderer.invoke('aplicar-atualizacao'),
 });

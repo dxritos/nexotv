@@ -10,5 +10,7 @@
     // Nome antigo mantido: trocar criaria um banco novo e vazio (perderia aparelhos, listas e backups).
     { "binding": "DB", "database_name": "playtv" }
   ],
+  // telas do app de PC: geradas no deploy e baixadas pelo app (atualização automática). Falha não trava o deploy.
+  "build": { "command": "bash tools/pc-web.sh site/public/pc/app" },
   "observability": { "enabled": true }
 }
