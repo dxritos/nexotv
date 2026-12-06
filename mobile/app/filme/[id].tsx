@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Sinopse from '@/components/Sinopse';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { alternarDepois, alternarFavorito, depois, ehFavorito, favoritos, naListaDepois, guardarPosicao, posicoes, type Item } from '@/lib/armazem';
 import BotaoBaixar from '@/components/BotaoBaixar';
@@ -71,7 +72,7 @@ export default function Filme() {
             {info.nota ? <View style={s.nota}><Ionicons name="star" size={14} color={COR.amarelo} /><Text style={s.notaTxt}>{nota(info.nota)}</Text></View> : null}
             <Text style={s.metaTxt}>{linha}</Text>
           </View>
-          {info.sinopse ? <Text style={s.sinopse} numberOfLines={4}>{info.sinopse}</Text> : null}
+          {info.sinopse ? <Sinopse texto={info.sinopse} linhas={4} estilo={s.sinopse} porLinha={70} /> : null}
           {info.direcao || info.elenco ? <Text style={s.cred} numberOfLines={1}>{[info.direcao && `Direção: ${info.direcao}`, info.elenco && `Elenco: ${info.elenco}`].filter(Boolean).join('   ·   ')}</Text> : null}
           <View style={s.botoes}>
             <Pressable onPress={() => assistir(false)} style={[s.btn, s.btnClaro]}>

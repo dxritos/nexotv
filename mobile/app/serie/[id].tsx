@@ -5,7 +5,8 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Sinopse from '@/components/Sinopse';
 import { IconeBaixar } from '@/components/BotaoBaixar';
 import Trailer from '@/components/Trailer';
 import { garantirPermissao } from '@/lib/lembretes';
@@ -117,15 +118,15 @@ export default function Serie() {
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, flexDirection: 'row' }}>
         <Pressable onPress={() => router.back()} style={s.voltar} hitSlop={12}><Ionicons name="chevron-back" size={22} color="#FFF" /></Pressable>
 
-        <View style={s.colInfo}>
+        <ScrollView style={s.colInfo} contentContainerStyle={s.colInfoDentro} showsVerticalScrollIndicator={false}>
           <Text style={s.rot}>SÉRIE</Text>
           <Text style={s.tit} numberOfLines={2}>{p.nome}</Text>
           <View style={s.meta}>
             {tm.nota ? <View style={s.nota}><Ionicons name="star" size={13} color={COR.amarelo} /><Text style={s.notaTxt}>{nota(tm.nota)}</Text></View> : null}
             <Text style={s.metaTxt} numberOfLines={1}>{meta1}</Text>
           </View>
-          {info?.sinopse || tm.sinopse ? <Text style={s.sinopse} numberOfLines={3}>{info?.sinopse || tm.sinopse}</Text> : null}
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          {info?.sinopse || tm.sinopse ? <Sinopse texto={(info?.sinopse || tm.sinopse)!} linhas={3} estilo={s.sinopse} /> : null}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
             {info && alvo && alvoEp ? (
               <Pressable onPress={() => abrirEp(info, alvo.temp, alvo.idx)} style={[s.btn, { backgroundColor: '#FFF', borderColor: '#FFF' }]}>
                 <Ionicons name="play" size={13} color="#0B0B0C" /><Text style={[s.btnTxt, { color: '#0B0B0C' }]}>T{alvo.temp} · E{alvoEp.num}</Text>
@@ -154,7 +155,7 @@ export default function Serie() {
               </Pressable>
             </View>
           ) : null}
-        </View>
+        </ScrollView>
 
         <View style={{ flex: 1 }}>
           {erro ? <Vazio icone="cloud-offline-outline" texto={erro} />
@@ -244,7 +245,9 @@ function proximoAssistir(x: InfoSerie, po: Record<string, Posicao>, vi: Record<s
 
 const s = StyleSheet.create({
   voltar: { position: 'absolute', top: 12, left: 16, zIndex: 2, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
-  colInfo: { width: 370, paddingLeft: 70, paddingTop: 18, paddingRight: 16 },
+  colInfo: { width: 370, flexGrow: 0 },
+  // centralizado na altura: sem o vão vazio embaixo; com a sinopse aberta, rola
+  colInfoDentro: { flexGrow: 1, justifyContent: 'center', paddingLeft: 64, paddingRight: 18, paddingTop: 56, paddingBottom: 24 },
   rot: { fontFamily: FONTE.titulo, fontSize: 11, color: COR.roxoClaro, letterSpacing: 0.6 },
   tit: { fontFamily: FONTE.titulo, fontSize: 21, color: COR.texto, lineHeight: 26, marginTop: 2 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },

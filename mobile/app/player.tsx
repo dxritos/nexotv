@@ -10,9 +10,10 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { router, useFocusEffect } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
+import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
 import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
 import { abrirMini, fecharMini } from '@/lib/mini';
@@ -23,7 +24,7 @@ import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/lib/fila';
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
-import { baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 
@@ -49,7 +50,7 @@ export default function Player() {
   const [arrasto, setArrasto] = useState<number | null>(null);
   const [ajuste, setAjuste] = useState(0);
   const [aviso, setAviso] = useState('');
-  const [painel, setPainel] = useState<'' | 'lista' | 'legendas' | 'sinc'>('');
+  const [painel, setPainel] = useState<'' | 'lista' | 'legendas' | 'sinc' | 'vel'>('');
   // legenda da internet (SubDL): falas, ajuste de sincronia e resultados da busca
   const [legExt, setLegExt] = useState<{ id: string; nome: string; cues: Cue[] } | null>(null);
   const [atraso, setAtraso] = useState(0); // tempo do vídeo = escala × tempo da legenda + atraso
@@ -74,7 +75,12 @@ export default function Player() {
   const video = useRef<VideoView>(null);
   const [pip, setPip] = useState(false);
   const [gesto, setGesto] = useState<{ tipo: 'brilho' | 'volume'; v: number } | null>(null);
+  const [busca2, setBusca2] = useState<{ de: number; para: number } | null>(null); // arrastar para os lados = avançar/voltar
+  const [travado, setTravado] = useState(false); // tela bloqueada: ignora toques (só o cadeado)
+  const [cadeado, setCadeado] = useState(false); // cadeado visível enquanto bloqueado
+  const [dicaSinc, setDicaSinc] = useState(false); // depois de um salto grande com legenda: "ficou fora?"
   const [toque2, setToque2] = useState<'' | 'esq' | 'dir'>('');
+  const [toqueSoma, setToqueSoma] = useState(10); // toques seguidos somam: +10, +20, +30…
   const { width: larg, height: alt } = useWindowDimensions();
 
   // fonte inicial fixa: o mesmo player troca de vídeo com replace (não recria a cada canal/episódio)
@@ -228,8 +234,15 @@ export default function Player() {
   // fala da legenda da internet no tempo do vídeo (5x por segundo)
   useEffect(() => {
     if (!legExt) { setFala(''); return; }
-    const id = setInterval(() => { const t = falaEm(legExt.cues, ((player.currentTime || 0) - atraso) / escala); setFala((x) => (x === t ? x : t)); }, 200);
-    return () => clearInterval(id);
+    let antes = -1, dica: any = null;
+    const id = setInterval(() => {
+      const agora = player.currentTime || 0;
+      // pulou mais de 2 min depois de sincronizar: oferece conferir a sincronia (um 2º ponto acerta a velocidade)
+      if (antes >= 0 && pontoSinc.current && Math.abs(agora - antes) > 120) { setDicaSinc(true); clearTimeout(dica); dica = setTimeout(() => setDicaSinc(false), 9000); }
+      antes = agora;
+      const t = falaEm(legExt.cues, (agora - atraso) / escala); setFala((x) => (x === t ? x : t));
+    }, 200);
+    return () => { clearInterval(id); clearTimeout(dica); };
   }, [legExt, atraso, escala, player]);
 
   async function procurarLegendas() {
@@ -300,16 +313,17 @@ export default function Player() {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
     const p0 = pontoSinc.current;
-    // 1 toque: só o atraso, sem mudar a velocidade (uma velocidade errada faz escorregar ao avançar)
-    let a = 1, b = v - c;
-    if (p0 && Math.abs(v - p0.v) > 300 && Math.abs(c - p0.c) > 60) {
+    // 1 toque: atraso + velocidade deduzida pela duração (vídeo de 25 quadros com legenda de 23,976 escorrega ~2,5 s/min)
+    let { escala: a, atraso: b } = escalaPorAncora(legExt.cues, player.duration || 0, c, v);
+    // 2º toque bem adiante (3+ min): mede a velocidade de verdade entre os dois pontos
+    if (p0 && Math.abs(v - p0.v) > 180 && Math.abs(c - p0.c) > 60) {
       const na = (v - p0.v) / (c - p0.c);
-      if (na > 0.9 && na < 1.1) { a = na; b = v - a * c; }
+      if (na > 0.9 && na < 1.1) { a = razaoMedida(na); b = v - a * c; }
     }
     pontoSinc.current = { c, v };
     setEscala(a); setAtraso(Math.round(b * 100) / 100);
     gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: Math.round(b * 100) / 100, escala: a });
-    setPainel(''); avisar(p0 && a !== escala ? 'Sincronizado (velocidade corrigida)' : 'Sincronizado');
+    setPainel(''); setDicaSinc(false); avisar(a !== 1 ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
   }
   // fala que a legenda acha que é agora: a lista de sincronia abre nela
   const idxAgora = () => {
@@ -349,10 +363,9 @@ export default function Player() {
     else if (p.legenda === 'off') player.subtitleTrack = null;
     setTick((x) => x + 1);
   }
-  const VELS = [1, 1.25, 1.5, 2, 0.75];
-  const trocarVel = () => {
-    const n = VELS[(VELS.indexOf(vel) + 1) % VELS.length] ?? 1;
-    setVel(n); player.playbackRate = n; avisar(`Velocidade ${String(n).replace('.', ',')}×`); mostrarUi();
+  const VELS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const escolherVel = (n: number) => {
+    setPainel(''); setVel(n); player.playbackRate = n; avisar(`Velocidade ${String(n).replace('.', ',')}×`); mostrarUi();
     if (prefs.current) { prefs.current = { ...prefs.current, velocidade: n }; gravarPrefs(prefs.current); }
   };
   const minimizar = () => {
@@ -368,10 +381,17 @@ export default function Player() {
   };
   const trocarAjuste = () => { const n = (ajuste + 1) % AJUSTES.length; setAjuste(n); avisar(AJUSTES[n].nome); mostrarUi(); };
 
+  // tela bloqueada: o botão voltar do Android não sai do vídeo (mostra o cadeado)
+  useEffect(() => {
+    if (!travado) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setCadeado(true); setTimeout(() => setCadeado(false), 3000); return true; });
+    return () => sub.remove();
+  }, [travado]);
+
   // ---------- gestos sobre o vídeo ----------
   const ult = useRef<any>({});
-  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular };
-  const g = useRef({ x0: 0, modo: '' as '' | 'brilho' | 'volume', v0: 0, ultimoToque: 0, lado: '', timer: null as any, t2: null as any, t3: null as any });
+  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular, travado, dur };
+  const g = useRef({ x0: 0, modo: '' as '' | 'brilho' | 'volume' | 'busca', v0: 0, alvo: 0, tc: null as any, ultimoToque: 0, lado: '', serie: 0, tSerie: 0, timer: null as any, t2: null as any, t3: null as any });
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -379,7 +399,18 @@ export default function Player() {
     onPanResponderGrant: (e) => { g.current.x0 = e.nativeEvent.pageX; g.current.modo = ''; },
     onPanResponderMove: (_, st) => {
       const c = ult.current, G = g.current;
+      if (c.travado) return;
+      if (G.modo === 'busca') {
+        // largura da tela = 3 min; arrastar devagar dá precisão de segundos
+        G.alvo = Math.max(0, Math.min(Math.max(0, c.dur - 3), G.v0 + (st.dx / c.larg) * 180));
+        setBusca2({ de: G.v0, para: G.alvo });
+        return;
+      }
       if (!G.modo) {
+        if (!c.live && c.dur > 0 && Math.abs(st.dx) >= 18 && Math.abs(st.dx) > Math.abs(st.dy) * 1.5) {
+          G.modo = 'busca'; G.v0 = player.currentTime || 0; G.alvo = G.v0; setBusca2({ de: G.v0, para: G.v0 });
+          return;
+        }
         if (Math.abs(st.dy) < 14 || Math.abs(st.dy) < Math.abs(st.dx) * 1.5) return;
         G.modo = G.x0 < c.larg / 2 ? 'brilho' : 'volume';
         G.v0 = G.modo === 'brilho' ? brilho.current : Platform.OS === 'web' ? (player.muted ? 0 : player.volume) : volSistema.current;
@@ -393,14 +424,24 @@ export default function Player() {
     },
     onPanResponderRelease: (_, st) => {
       const c = ult.current, G = g.current;
+      if (c.travado) {
+        // bloqueada: um toque só mostra o cadeado por 3 s
+        if (Math.abs(st.dx) < 14 && Math.abs(st.dy) < 14) { setCadeado(true); clearTimeout(G.tc); G.tc = setTimeout(() => setCadeado(false), 3000); }
+        return;
+      }
+      if (G.modo === 'busca') { G.modo = ''; player.currentTime = G.alvo; setPos(G.alvo); setBusca2(null); return; }
       if (G.modo) { G.modo = ''; G.t3 = setTimeout(() => setGesto(null), 700); return; }
       if (Math.abs(st.dx) > 14 || Math.abs(st.dy) > 14) return;
       const lado = G.x0 < c.larg / 2 ? 'esq' : 'dir';
       const agora = Date.now();
-      if (!c.live && agora - G.ultimoToque < 300 && lado === G.lado) {
+      // já num toque duplo: cada toque a mais no mesmo lado soma 10 s (até 0,7 s entre toques)
+      const emSerie = G.serie > 0 && agora - G.tSerie < 700 && lado === G.lado;
+      if (!c.live && (emSerie || (agora - G.ultimoToque < 300 && lado === G.lado))) {
         clearTimeout(G.timer); G.ultimoToque = 0;
+        G.serie = emSerie ? G.serie + 1 : 1; G.tSerie = agora;
         c.pular(lado === 'esq' ? -10 : 10, true);
-        setToque2(lado as 'esq' | 'dir'); clearTimeout(G.t2); G.t2 = setTimeout(() => setToque2(''), 600);
+        setToqueSoma(G.serie * 10);
+        setToque2(lado as 'esq' | 'dir'); clearTimeout(G.t2); G.t2 = setTimeout(() => { setToque2(''); G.serie = 0; }, 800);
         return;
       }
       G.ultimoToque = agora; G.lado = lado;
@@ -413,6 +454,39 @@ export default function Player() {
   const epg = live && lista && faixa ? epgDe(lista, faixa.item.id, 4, () => setTick((t) => t + 1)) : null;
   const { agora, proximo } = agoraEProximo(epg);
   const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
+
+  // prévia ao arrastar a barra: gera uma miniatura do ponto (a cada 10 s), só filmes/episódios no celular.
+  // Uma de cada vez e com espera; se falhar uma vez (servidor não deixa), desiste até trocar de vídeo.
+  const [miniat, setMiniat] = useState<any>(null);
+  const largBarra = useRef(300);
+  const mini = useRef({ cache: new Map<number, any>(), ocupado: false, falhou: false, querer: -1, t: null as any });
+  useEffect(() => { const M = mini.current; M.cache.clear(); M.falhou = false; M.querer = -1; setMiniat(null); }, [faixa?.url]);
+  useEffect(() => {
+    const M = mini.current;
+    if (arrasto == null) { M.querer = -1; clearTimeout(M.t); return; }
+    if (live || Platform.OS === 'web' || dur <= 0 || M.falhou) return;
+    const b = Math.round((arrasto * dur) / 10) * 10;
+    if (M.cache.has(b)) { setMiniat(M.cache.get(b)); M.querer = -1; return; }
+    M.querer = b; clearTimeout(M.t);
+    const pedir = async () => {
+      if (M.ocupado || M.querer < 0) return;
+      M.ocupado = true; const alvo = M.querer;
+      try {
+        const r: any = await Promise.race([player.generateThumbnailsAsync(alvo, { maxWidth: 240 }), new Promise((_, rej) => setTimeout(() => rej(new Error('demorou')), 8000))]);
+        const th = r?.[0];
+        if (th) { if (M.cache.size > 40) M.cache.clear(); M.cache.set(alvo, th); if (M.querer === alvo) { setMiniat(th); M.querer = -1; } }
+      } catch { M.falhou = true; }
+      M.ocupado = false;
+      if (!M.falhou && M.querer >= 0 && M.querer !== alvo) pedir();
+    };
+    M.t = setTimeout(pedir, 220);
+  }, [arrasto]);
+  const previa = arrasto != null && dur > 0 && !live ? (
+    <View pointerEvents="none" style={[s.previa, { left: Math.max(84, Math.min(largBarra.current - 84, arrasto * largBarra.current)) }]}>
+      {miniat && !mini.current.falhou && Platform.OS !== 'web' ? <Image source={miniat} style={s.previaImg} contentFit="cover" /> : null}
+      <Text style={s.previaTxt}>{tempo(arrasto * dur)}</Text>
+    </View>
+  ) : null;
   const prox = proxima();
 
   return (
@@ -427,16 +501,40 @@ export default function Player() {
       {pip ? null : <View style={StyleSheet.absoluteFill} {...pan.panHandlers} />}
 
       {gesto && !pip ? (
-        <View style={s.gesto} pointerEvents="none">
+        <View style={[s.gesto, gesto.tipo === 'brilho' ? { left: 36 } : { right: 36 }]} pointerEvents="none">
           <Ionicons name={gesto.tipo === 'brilho' ? 'sunny' : gesto.v === 0 ? 'volume-mute' : gesto.v < 0.5 ? 'volume-low' : 'volume-high'} size={20} color="#FFF" />
           <View style={s.gestoTrilho}><View style={[s.gestoBarra, { height: `${Math.round(gesto.v * 100)}%` }]} /></View>
           <Text style={s.gestoTxt}>{Math.round(gesto.v * 100)}</Text>
         </View>
       ) : null}
+      {busca2 && !pip ? (
+        <View style={s.centro} pointerEvents="none">
+          <View style={s.buscaBox}>
+            <Text style={s.buscaDelta}>{busca2.para >= busca2.de ? '+' : '−'}{tempo(Math.abs(busca2.para - busca2.de))}</Text>
+            <Text style={s.buscaAlvo}>{tempo(busca2.para)}{dur > 0 ? ` / ${tempo(dur)}` : ''}</Text>
+          </View>
+        </View>
+      ) : null}
+      {travado && cadeado && !pip ? (
+        <Pressable onPress={() => { setTravado(false); setCadeado(false); mostrarUi(); avisar('Tela desbloqueada'); }} style={s.cadeado} testID="desbloquear">
+          <Ionicons name="lock-closed" size={20} color="#0B0B0C" />
+          <Text style={s.cadeadoTxt}>Toque para desbloquear</Text>
+        </Pressable>
+      ) : null}
+      {dicaSinc && legExt && !pip && !painel && !travado ? (
+        <View style={[s.dica, ui && { top: 84 }]}>
+          <Text style={s.dicaTit}>A legenda ficou fora?</Text>
+          <Text style={s.dicaSub}>Toque na fala que acabou de ouvir: com 2 pontos ela acerta até o fim.</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { setDicaSinc(false); setPainel('sinc'); mostrarUi(true); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Sincronizar</Text></Pressable>
+            <Pressable style={s.cardBtn} onPress={() => setDicaSinc(false)}><Text style={s.cardBtnTxt}>Está certa</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
       {toque2 && !pip ? (
         <View pointerEvents="none" style={[s.toque2, toque2 === 'esq' ? { left: 0, borderTopRightRadius: 400, borderBottomRightRadius: 400 } : { right: 0, borderTopLeftRadius: 400, borderBottomLeftRadius: 400 }]}>
           <Ionicons name={toque2 === 'esq' ? 'play-back' : 'play-forward'} size={26} color="#FFF" />
-          <Text style={s.toque2Txt}>{toque2 === 'esq' ? '− 10 s' : '+ 10 s'}</Text>
+          <Text style={s.toque2Txt}>{toque2 === 'esq' ? `− ${toqueSoma} s` : `+ ${toqueSoma} s`}</Text>
         </View>
       ) : null}
 
@@ -450,7 +548,7 @@ export default function Player() {
       {msg ? <View style={[s.centro, { justifyContent: 'flex-start', paddingTop: 72 }]} pointerEvents="none"><Text style={s.msg}>{msg}</Text></View> : null}
       {aviso ? <View style={s.centro} pointerEvents="none"><Text style={s.aviso}>{aviso}</Text></View> : null}
 
-      {ui && !pip ? (
+      {ui && !pip && !travado ? (
         <>
           <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.7)', 'transparent']} style={[s.grad, { top: 0 }]} />
           <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.85)']} style={[s.grad, { bottom: 0, height: 150 }]} />
@@ -463,6 +561,9 @@ export default function Player() {
             </View>
             {live ? <View style={s.aoVivo}><Text style={s.aoVivoTxt}>AO VIVO</Text></View> : null}
             <View style={s.icones}>
+              <Pressable accessibilityLabel="Bloquear tela" testID="bloquear" hitSlop={6} onPress={() => { setTravado(true); setUi(false); setPainel(''); setCadeado(true); setTimeout(() => setCadeado(false), 2500); avisar('Tela bloqueada'); }} style={s.redondo}>
+                <Ionicons name="lock-open-outline" size={18} color="#FFF" />
+              </Pressable>
               <Pressable accessibilityLabel="Minimizar" testID="minimizar" hitSlop={6} onPress={minimizar} style={s.redondo}>
                 <Ionicons name="chevron-down" size={20} color="#FFF" />
               </Pressable>
@@ -507,11 +608,14 @@ export default function Player() {
                   <Text style={s.tempo}>{tempo(arrasto != null ? arrasto * dur : pos)}</Text>
                   <Text style={s.restam}>{dur > 0 ? restamTxt(dur - (arrasto != null ? arrasto * dur : pos)) : ''}</Text>
                 </View>
-                <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
+                <View onLayout={(e) => { largBarra.current = e.nativeEvent.layout.width || 300; }}>
+                  {previa}
+                  <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
+                </View>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pilula icone="expand" txt="Tela" onPress={trocarAjuste} />
-                    <Pilula icone="speedometer-outline" txt={`${String(vel).replace('.', ',')}×`} onPress={trocarVel} />
+                    <Pilula icone="speedometer-outline" txt={`${String(vel).replace('.', ',')}×`} onPress={() => { setPainel('vel'); mostrarUi(true); }} />
                     <Pilula icone="text" txt="Legendas" onPress={() => { setPainel('legendas'); mostrarUi(true); }} />
                     {faixa?.tipo === 'episode' ? <Pilula icone="list" txt="Episódios" onPress={() => { setPainel('lista'); mostrarUi(true); }} /> : null}
                   </View>
@@ -619,6 +723,16 @@ export default function Player() {
         </Pressable>
       ) : null}
 
+      {painel === 'vel' ? (
+        <Pressable style={s.veu} onPress={() => setPainel('')}>
+          <Pressable style={[s.painel, { right: 0, width: 260 }]} onPress={() => {}}>
+            <Text style={s.painelTit}>Velocidade</Text>
+            <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: 30 }}>
+              {VELS.map((n) => <Opcao key={n} txt={n === 1 ? 'Normal' : `${String(n).replace('.', ',')}×`} on={vel === n} onPress={() => escolherVel(n)} />)}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      ) : null}
       {painel === 'sinc' && legExt ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
           <Pressable style={[s.painel, { right: 0, width: 360 }]} onPress={() => {}}>
@@ -692,7 +806,18 @@ const s = StyleSheet.create({
   pularAbTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   tela: { flex: 1, backgroundColor: '#000' },
   icones: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  gesto: { position: 'absolute', top: '22%', left: '50%', marginLeft: -30, width: 60, paddingVertical: 12, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', gap: 8 },
+  buscaBox: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.62)', alignItems: 'center', gap: 2 },
+  buscaDelta: { fontFamily: FONTE.titulo, fontSize: 24, color: '#FFF' },
+  buscaAlvo: { fontFamily: FONTE.texto, fontSize: 13, color: 'rgba(255,255,255,0.8)' },
+  previa: { position: 'absolute', bottom: 58, width: 168, marginLeft: -84, alignItems: 'center', gap: 6 },
+  previaImg: { width: 168, height: 95, borderRadius: 12, borderWidth: 2, borderColor: '#FFF', backgroundColor: '#000' },
+  previaTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
+  cadeado: { position: 'absolute', alignSelf: 'center', bottom: 28, height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.95)' },
+  cadeadoTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
+  dica: { position: 'absolute', right: 22, top: 22, width: 290, padding: 14, borderRadius: 16, backgroundColor: 'rgba(16,16,22,0.94)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  dicaTit: { fontFamily: FONTE.titulo, fontSize: 14, color: '#FFF' },
+  dicaSub: { fontFamily: FONTE.texto, fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 3, lineHeight: 16 },
+  gesto: { position: 'absolute', top: '50%', marginTop: -75, width: 60, paddingVertical: 12, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', gap: 8 },
   gestoTrilho: { width: 6, height: 90, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'flex-end', overflow: 'hidden' },
   gestoBarra: { width: 6, borderRadius: 3, backgroundColor: '#FFF' },
   gestoTxt: { fontFamily: FONTE.titulo, fontSize: 11, color: '#FFF' },

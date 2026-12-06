@@ -69,3 +69,33 @@ export function encaixe(cues: Cue[], dur: number): { nota: number; escala: numbe
   }
   return { nota: 200 + sobra / 10, escala: 1 }; // legenda curta demais (falta pedaço)
 }
+
+// velocidades comuns entre legenda e vídeo (23,976 / 24 / 25 quadros por segundo)
+const RAZOES = [1, 23.976 / 25, 25 / 23.976, 24 / 25, 25 / 24, 23.976 / 24, 24 / 23.976];
+
+/** 1 toque em "Sincronizar pela fala": com o ponto (fala c no tempo v do vídeo), descobre também a velocidade.
+ * A última fala tem de cair antes do fim do vídeo (sobram só os créditos): fica a razão que deixa a sobra
+ * menor e não negativa. Sem duração, ou tocado perto do fim (não dá para saber), fica 1. */
+export function escalaPorAncora(cues: Cue[], dur: number, c: number, v: number): { escala: number; atraso: number } {
+  const base = { escala: 1, atraso: v - c };
+  if (!cues.length || !(dur > 300)) return base;
+  const ultima = cues[cues.length - 1][1];
+  if (ultima - c < 600) return base; // pouco trecho até o fim: a velocidade quase não muda nada
+  const maxCred = Math.max(300, dur * 0.15);
+  let melhor = { ...base, nota: Infinity };
+  for (const a of RAZOES) {
+    const b = v - a * c;
+    const sobra = dur - (a * ultima + b);
+    if (sobra < -15 || sobra > maxCred) continue;
+    // empate entre razões quase iguais: prefere 1, depois 23,976↔25 (o caso comum), depois as de 24
+    const nota = Math.abs(sobra) + (a === 1 ? 0 : a === RAZOES[1] || a === RAZOES[2] ? 8 : 30);
+    if (nota < melhor.nota) melhor = { escala: a, atraso: b, nota };
+  }
+  return melhor.nota === Infinity ? base : { escala: melhor.escala, atraso: melhor.atraso };
+}
+
+/** 2 toques bem separados: razão medida, encostada na comum mais próxima (se estiver a menos de 0,4%) */
+export function razaoMedida(a: number): number {
+  const perto = RAZOES.reduce((m, r) => (Math.abs(r - a) < Math.abs(m - a) ? r : m), 1);
+  return Math.abs(perto - a) / perto < 0.004 ? perto : a;
+}
