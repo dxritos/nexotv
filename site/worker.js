@@ -10,8 +10,9 @@ import * as status from './functions/api/status.js';
 import * as migrar from './functions/api/migrar.js';
 import * as chanjob from './functions/api/chanjob.js';
 import * as legenda from './functions/api/legenda.js';
+import * as abertura from './functions/api/abertura.js';
 
-const routes = { '/api/device': device, '/api/auth': auth, '/api/playlists': playlists, '/api/backup': backup, '/api/admin': admin, '/api/meta': meta, '/api/diag': diag, '/api/status': status, '/api/migrar': migrar, '/api/chanjob': chanjob, '/api/legenda': legenda };
+const routes = { '/api/device': device, '/api/auth': auth, '/api/playlists': playlists, '/api/backup': backup, '/api/admin': admin, '/api/meta': meta, '/api/diag': diag, '/api/status': status, '/api/migrar': migrar, '/api/chanjob': chanjob, '/api/legenda': legenda, '/api/abertura': abertura };
 
 export default {
   async fetch(request, env, ctx) {

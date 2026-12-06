@@ -25,6 +25,7 @@ import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
+import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -57,6 +58,8 @@ export default function Player() {
   const [fala, setFala] = useState('');
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
+  const [marcas, setMarcas] = useState<Marcas | null>(null); // abertura/resumo/créditos do episódio (TheIntroDB)
+  const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
   const prefs = useRef<Prefs | null>(null);
@@ -130,6 +133,7 @@ export default function Player() {
       guardarRecenteG(lista, rec);
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
     })();
+    setMarcas(null);
     setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
@@ -197,7 +201,10 @@ export default function Player() {
       ciclo += 1;
       if (!live && d > 0) {
         if (ciclo % 10 === 0) { guardarPosicao(lista.id, faixa.url, Math.floor(p), Math.floor(d)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(p), Math.floor(d)); }
-        const cred = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
+        let cred = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
+        // créditos marcados na base: o card do próximo episódio aparece quando eles começam
+        const mc = marcasRef.current?.credits;
+        if (mc && mc[0] > d * 0.7 && mc[0] < d) cred = Math.max(20, d - mc[0]);
         if (d - p <= cred) { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); }
         if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => (c === '' ? 'mostrar' : c));
       }
@@ -206,6 +213,16 @@ export default function Player() {
     }, 1000);
     return () => clearInterval(id);
   }, [player, faixa, lista, live]);
+
+  // abertura/resumo/créditos: pergunta ao site uma vez por episódio, quando a duração já é conhecida
+  const durOk = dur > 0;
+  useEffect(() => {
+    if (!faixa || faixa.tipo !== 'episode' || !durOk) return;
+    let vivo = true;
+    marcasDo(faixa, player.duration || 0).then((m) => { if (vivo) setMarcas(m); });
+    return () => { vivo = false; };
+  }, [faixa, durOk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pulo = !pip && !painel ? pularAgora(marcas, pos) : null;
 
   legExtRef.current = !!legExt;
   // fala da legenda da internet no tempo do vídeo (5x por segundo)
@@ -506,6 +523,12 @@ export default function Player() {
         </>
       ) : null}
 
+      {pulo ? (
+        <Pressable onPress={() => { player.currentTime = pulo.ate; setPos(pulo.ate); }} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
+          <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
+          <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
+        </Pressable>
+      ) : null}
       {cardProx === 'mostrar' && prox && !painel && !pip ? (
         <View style={s.card}>
           <Text style={s.cardRot}>PRÓXIMO EPISÓDIO</Text>
@@ -665,6 +688,8 @@ function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => 
 }
 
 const s = StyleSheet.create({
+  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.95)' },
+  pularAbTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   tela: { flex: 1, backgroundColor: '#000' },
   icones: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   gesto: { position: 'absolute', top: '22%', left: '50%', marginLeft: -30, width: 60, paddingVertical: 12, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', gap: 8 },
