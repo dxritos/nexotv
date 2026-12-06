@@ -10,7 +10,6 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { router, useFocusEffect } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
-import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -455,35 +454,10 @@ export default function Player() {
   const { agora, proximo } = agoraEProximo(epg);
   const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
 
-  // prévia ao arrastar a barra: gera uma miniatura do ponto (a cada 10 s), só filmes/episódios no celular.
-  // Uma de cada vez e com espera; se falhar uma vez (servidor não deixa), desiste até trocar de vídeo.
-  const [miniat, setMiniat] = useState<any>(null);
+  // prévia ao arrastar a barra: só o tempo do ponto (miniatura abriria 2ª conexão com o servidor)
   const largBarra = useRef(300);
-  const mini = useRef({ cache: new Map<number, any>(), ocupado: false, falhou: false, querer: -1, t: null as any });
-  useEffect(() => { const M = mini.current; M.cache.clear(); M.falhou = false; M.querer = -1; setMiniat(null); }, [faixa?.url]);
-  useEffect(() => {
-    const M = mini.current;
-    if (arrasto == null) { M.querer = -1; clearTimeout(M.t); return; }
-    if (live || Platform.OS === 'web' || dur <= 0 || M.falhou) return;
-    const b = Math.round((arrasto * dur) / 10) * 10;
-    if (M.cache.has(b)) { setMiniat(M.cache.get(b)); M.querer = -1; return; }
-    M.querer = b; clearTimeout(M.t);
-    const pedir = async () => {
-      if (M.ocupado || M.querer < 0) return;
-      M.ocupado = true; const alvo = M.querer;
-      try {
-        const r: any = await Promise.race([player.generateThumbnailsAsync(alvo, { maxWidth: 240 }), new Promise((_, rej) => setTimeout(() => rej(new Error('demorou')), 8000))]);
-        const th = r?.[0];
-        if (th) { if (M.cache.size > 40) M.cache.clear(); M.cache.set(alvo, th); if (M.querer === alvo) { setMiniat(th); M.querer = -1; } }
-      } catch { M.falhou = true; }
-      M.ocupado = false;
-      if (!M.falhou && M.querer >= 0 && M.querer !== alvo) pedir();
-    };
-    M.t = setTimeout(pedir, 220);
-  }, [arrasto]);
   const previa = arrasto != null && dur > 0 && !live ? (
     <View pointerEvents="none" style={[s.previa, { left: Math.max(84, Math.min(largBarra.current - 84, arrasto * largBarra.current)) }]}>
-      {miniat && !mini.current.falhou && Platform.OS !== 'web' ? <Image source={miniat} style={s.previaImg} contentFit="cover" /> : null}
       <Text style={s.previaTxt}>{tempo(arrasto * dur)}</Text>
     </View>
   ) : null;
@@ -810,7 +784,6 @@ const s = StyleSheet.create({
   buscaDelta: { fontFamily: FONTE.titulo, fontSize: 24, color: '#FFF' },
   buscaAlvo: { fontFamily: FONTE.texto, fontSize: 13, color: 'rgba(255,255,255,0.8)' },
   previa: { position: 'absolute', bottom: 58, width: 168, marginLeft: -84, alignItems: 'center', gap: 6 },
-  previaImg: { width: 168, height: 95, borderRadius: 12, borderWidth: 2, borderColor: '#FFF', backgroundColor: '#000' },
   previaTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
   cadeado: { position: 'absolute', alignSelf: 'center', bottom: 28, height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.95)' },
   cadeadoTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
