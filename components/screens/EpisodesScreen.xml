@@ -39,11 +39,11 @@
     <MarkupList id="seasons" translation="[70,340]" itemComponentName="CategoryItem"
       itemSize="[320,60]" itemSpacing="[0,8]" numRows="9" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
 
-    <Label id="epHeader" translation="[454,250]" text="EPISÓDIOS" color="0x6A6F7CFF">
+    <Label id="epHeader" translation="[454,234]" text="EPISÓDIOS" color="0x6A6F7CFF">
       <Font role="font" uri="pkg:/fonts/Poppins-SemiBold.ttf" size="20"/>
     </Label>
-    <MarkupList id="episodes" translation="[440,290]" itemComponentName="EpisodeItem"
-      itemSize="[1400,176]" itemSpacing="[0,14]" numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
+    <MarkupList id="episodes" translation="[440,272]" itemComponentName="EpisodeItem"
+      itemSize="[1400,176]" itemSpacing="[0,14]" numRows="4" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
 
     <!-- Rodapé com vinheta suave por cima da lista -->
     <Poster uri="pkg:/images/footer_fade.png" translation="[0,840]" width="1920" height="240" opacity="0.8"/>
