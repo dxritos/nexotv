@@ -6,11 +6,11 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import * as NavigationBar from 'expo-navigation-bar';
-import { Platform } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AvisoAtualizacao from '@/components/AvisoAtualizacao';
-import { conferirFechamento } from '@/lib/rastro';
+import { capturarErros, conferirFechamento, enviarErro, resumoErro } from '@/lib/rastro';
 import { SITE } from '@/lib/site';
 import MiniPlayer from '@/components/MiniPlayer';
 import PinModal from '@/components/PinModal';
@@ -28,6 +28,21 @@ import { router } from 'expo-router';
 import { COR } from '@/lib/tema';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+capturarErros(SITE);
+
+// erro ao desenhar uma tela: em vez de fechar o app, mostra este aviso e manda o erro para o painel
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+  useEffect(() => { SplashScreen.hideAsync().catch(() => {}); enviarErro(SITE, 'Tela com erro: ' + resumoErro(error)); }, [error]);
+  return (
+    <View style={{ flex: 1, backgroundColor: COR.fundo, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 }}>
+      <Text style={{ color: COR.texto, fontSize: 17, fontFamily: 'Poppins_600SemiBold' }}>Algo deu errado nesta tela</Text>
+      <Text style={{ color: '#9C9C9D', fontSize: 13.5, textAlign: 'center' }}>O erro foi enviado para o painel. Toque para tentar de novo.</Text>
+      <Pressable onPress={() => { retry().catch(() => {}); }} style={{ height: 42, paddingHorizontal: 22, borderRadius: 12, backgroundColor: '#FFF', alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: '#0B0B0C', fontSize: 14, fontFamily: 'Poppins_600SemiBold' }}>Tentar de novo</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 const tema = { ...DarkTheme, colors: { ...DarkTheme.colors, background: COR.fundo, card: COR.fundo, primary: COR.roxo, text: COR.texto, border: COR.borda } };
 

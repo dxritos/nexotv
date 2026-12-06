@@ -225,9 +225,9 @@ export default function Inicio() {
               <Campo k="Vence em" v={ct?.exp ? new Date(ct.exp * 1000).toLocaleDateString('pt-BR') : ct ? 'Sem vencimento' : '…'} cor={corExp} />
               <Campo k="Faltam" v={dias == null ? '—' : dias <= 0 ? 'Vence hoje' : dias === 1 ? '1 dia' : `${dias} dias`} cor={corExp} />
               <Campo k="Servidor" v={servidor(lista)} />
-              <Campo k="Usuário" v={contaDa(lista!)?.user || '—'} />
+              <Campo k="Usuário" v={contaDa(lista)?.user || '—'} />
               <Campo k="Conexões" v={ct ? `${ct.ativas} de ${ct.max || '∞'}` : '…'} />
-              <Campo k="Tipo" v={lista?.type === 'xtream' ? 'Xtream Codes' : contaDa(lista!) ? 'M3U (Xtream)' : 'M3U'} />
+              <Campo k="Tipo" v={lista?.type === 'xtream' ? 'Xtream Codes' : contaDa(lista) ? 'M3U (Xtream)' : 'M3U'} />
             </View>
             <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
               {[[tot.live, 'canais'], [tot.vod, 'filmes'], [tot.series, 'séries']].map(([v, t]) => (

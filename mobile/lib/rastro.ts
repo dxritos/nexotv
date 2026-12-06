@@ -37,3 +37,27 @@ export async function conferirFechamento(site: string) {
     await fetch(`${site}/api/diag`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, events: [{ at: Math.floor(r.em / 1000), k: 'crash', m }] }) });
   } catch { /* sem internet: fica só o modo leve */ }
 }
+
+/** manda um erro do app para o painel (aba Erros do aparelho) */
+export async function enviarErro(site: string, m: string) {
+  try {
+    const a = await aparelho();
+    await fetch(`${site}/api/diag`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, events: [{ at: Math.floor(Date.now() / 1000), k: 'crash', m: m.slice(0, 300) }] }) });
+  } catch { /* sem internet */ }
+}
+const resumo = (e: any) => `${String(e?.message || e)} | ${String(e?.stack || '').split('\n').slice(0, 3).map((x) => x.replace(/@.*$/, '').trim()).filter(Boolean).join(' < ')}`;
+
+// erro fora da tela (ex.: em um timer): guarda e tenta mandar antes do app fechar; o que não deu vai na próxima abertura
+export function capturarErros(site: string) {
+  const EU = (globalThis as any).ErrorUtils;
+  if (!EU?.setGlobalHandler) return;
+  const antes = EU.getGlobalHandler?.();
+  EU.setGlobalHandler((e: any, fatal?: boolean) => {
+    const m = `App ${fatal ? 'fechou' : 'teve um erro'}: ${resumo(e)}`;
+    AsyncStorage.setItem('erro_pendente', m).catch(() => {});
+    enviarErro(site, m).then(() => AsyncStorage.removeItem('erro_pendente').catch(() => {}));
+    if (fatal) setTimeout(() => antes?.(e, fatal), 1200); else antes?.(e, fatal);
+  });
+  AsyncStorage.getItem('erro_pendente').then((m) => { if (m) enviarErro(site, m).then(() => AsyncStorage.removeItem('erro_pendente').catch(() => {})); }).catch(() => {});
+}
+export { resumo as resumoErro };

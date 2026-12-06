@@ -58,7 +58,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const valor = useMemo<Ctx>(() => ({
     pronto, disp, listas, erro,
-    lista: listas.find((x) => x.id === atualId) || null,
+    lista: listas.find((x) => x.id === atualId) || listas[0] || null, // lista atual sumiu/mudou: usa a 1ª
     escolher: (id) => setAtualId(id),
     atualizar,
   }), [pronto, disp, listas, atualId, erro, atualizar]);

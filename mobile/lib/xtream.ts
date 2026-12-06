@@ -7,10 +7,11 @@ export type Conta = { base: string; user: string; pass: string } | null;
 export type Categoria = { id: string; nome: string };
 
 // Xtream ou link get.php de servidor Xtream (bem mais leve que baixar a M3U inteira)
-export function contaDa(l: Lista): Conta {
+export function contaDa(l: Lista | null | undefined): Conta {
+  if (!l) return null; // lista ainda carregando / acabou de mudar
   if (l.type === 'xtream' && l.dns && l.user) return { base: l.dns.replace(/\/+$/, ''), user: l.user, pass: l.pass };
   try {
-    const u = new URL(l.url);
+    const u = new URL(l.url || '');
     const user = u.searchParams.get('username');
     const pass = u.searchParams.get('password');
     if (user && pass && /get\.php$/i.test(u.pathname)) return { base: `${u.protocol}//${u.host}${u.pathname.replace(/\/get\.php$/i, '')}`, user, pass };
