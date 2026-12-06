@@ -5,15 +5,15 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Sinopse from '@/components/Sinopse';
 import { IconeBaixar } from '@/components/BotaoBaixar';
 import Trailer from '@/components/Trailer';
 import { garantirPermissao } from '@/lib/lembretes';
-import { chaveEp, posicoesG, vistosG } from '@/lib/historico';
+import { chaveEp, chaveSerie, posicoesG, recentesG, vistosG } from '@/lib/historico';
 import { baixar } from '@/lib/downloads';
 import type { Faixa } from '@/lib/fila';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Carregando, Vazio, Vinheta } from '@/components/ui';
 import { alternarDepois, alternarFavorito, depois, ehFavorito, favoritos, naListaDepois, posicoes, vistos, type Item, type Posicao } from '@/lib/armazem';
 import { useApp } from '@/lib/contexto';
@@ -35,7 +35,7 @@ async function progressoMesclado(listaId: number, nome: string, x: InfoSerie | n
 }
 
 export default function Serie() {
-  const p = useLocalSearchParams<{ id: string; nome: string; img: string; tocar?: string }>();
+  const p = useLocalSearchParams<{ id: string; nome: string; img: string; tocar?: string; t?: string; e?: string }>();
   const { lista } = useApp();
   const item: Item = { id: p.id, tipo: 'series', nome: p.nome, img: p.img };
   const [info, setInfo] = useState<InfoSerie | null>(null);
@@ -51,6 +51,11 @@ export default function Serie() {
   const [gaveta, setGaveta] = useState(false);
   const infoRef = useRef<InfoSerie | null>(null);
   const jaTocou = useRef(false);
+  const [ultEp, setUltEp] = useState<{ t?: string; e?: string }>({}); // último episódio assistido (de qualquer lista)
+  const { width: larg, height: alt } = useWindowDimensions();
+  // tela infinita (Redmi Note 13 Pro etc.): a câmera fica na lateral em pé deitado; mantém ~50 dp da borda dos dois lados
+  const ins = useSafeAreaInsets();
+  const folgaE = Math.max(28, 52 - ins.left), folgaD = Math.max(12, 44 - ins.right);
   useEffect(() => { infoRef.current = info; }, [info]);
 
   useEffect(() => {
@@ -59,7 +64,10 @@ export default function Serie() {
       setInfo(x);
       const { po, vi } = await progressoMesclado(lista.id, p.nome, x);
       setPos(po); setVis(vi);
-      const alvo = proximoAssistir(x, po, vi);
+      const r = (await recentesG()).find((y) => y.base === chaveSerie(p.nome));
+      const ult = p.t && p.e ? { t: p.t, e: p.e } : { t: r?.temporada, e: r?.episodio };
+      setUltEp(ult);
+      const alvo = epDoRecente(x, ult.t, ult.e, vi) || proximoAssistir(x, po, vi);
       setTemp(alvo.temp);
       // abre o episódio sozinho só uma vez (a lista recarrega e roda isto de novo: abria dois players)
       if (p.tocar === '1' && !jaTocou.current) { jaTocou.current = true; abrirEp(x, alvo.temp, alvo.idx); }
@@ -107,7 +115,8 @@ export default function Serie() {
   }
 
   const meta1 = [tm.ano || info?.ano, info?.genero || tm.genero, info ? `${info.temporadas.length} ${info.temporadas.length === 1 ? 'temporada' : 'temporadas'}` : ''].filter(Boolean).join('  ·  ');
-  const alvo = info ? proximoAssistir(info, pos, vis) : null;
+  const alvo = info ? epDoRecente(info, ultEp.t, ultEp.e, vis) || proximoAssistir(info, pos, vis) : null;
+  const alvoPos = alvoEp0(info, alvo, pos);
   const alvoEp = alvo && info ? info.temporadas.find((x) => x.num === alvo.temp)?.eps[alvo.idx] : undefined;
 
   return (
@@ -116,22 +125,23 @@ export default function Serie() {
       <LinearGradient colors={[COR.fundo, 'rgba(8,9,13,0.78)', 'rgba(8,9,13,0.5)']} locations={[0.3, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
       <LinearGradient colors={['transparent', COR.fundo]} locations={[0.5, 1]} style={StyleSheet.absoluteFill} />
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, flexDirection: 'row' }}>
-        <Pressable onPress={() => router.back()} style={s.voltar} hitSlop={12}><Ionicons name="chevron-back" size={22} color="#FFF" /></Pressable>
+        <Pressable onPress={() => router.back()} style={[s.voltar, { left: Math.max(16, 40 - ins.left) }]} hitSlop={12}><Ionicons name="chevron-back" size={22} color="#FFF" /></Pressable>
 
-        <ScrollView style={s.colInfo} contentContainerStyle={s.colInfoDentro} showsVerticalScrollIndicator={false}>
+        <ScrollView style={[s.colInfo, { width: Math.min(460, Math.max(360, larg * 0.43)) }]} contentContainerStyle={[s.colInfoDentro, { paddingLeft: folgaE }]} showsVerticalScrollIndicator={false}>
           <Text style={s.rot}>SÉRIE</Text>
-          <Text style={s.tit} numberOfLines={2}>{p.nome}</Text>
+          <Text style={s.tit} numberOfLines={3}>{p.nome}</Text>
           <View style={s.meta}>
             {tm.nota ? <View style={s.nota}><Ionicons name="star" size={13} color={COR.amarelo} /><Text style={s.notaTxt}>{nota(tm.nota)}</Text></View> : null}
-            <Text style={s.metaTxt} numberOfLines={1}>{meta1}</Text>
+            <Text style={s.metaTxt} numberOfLines={2}>{meta1}</Text>
           </View>
-          {info?.sinopse || tm.sinopse ? <Sinopse texto={(info?.sinopse || tm.sinopse)!} linhas={3} estilo={s.sinopse} /> : null}
+          {info?.sinopse || tm.sinopse ? <Sinopse texto={(info?.sinopse || tm.sinopse)!} linhas={alt >= 420 ? 6 : 5} porLinha={60} estilo={s.sinopse} /> : null}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
             {info && alvo && alvoEp ? (
               <Pressable onPress={() => abrirEp(info, alvo.temp, alvo.idx)} style={[s.btn, { backgroundColor: '#FFF', borderColor: '#FFF' }]}>
-                <Ionicons name="play" size={13} color="#0B0B0C" /><Text style={[s.btnTxt, { color: '#0B0B0C' }]}>T{alvo.temp} · E{alvoEp.num}</Text>
+                <Ionicons name="play" size={13} color="#0B0B0C" /><Text style={[s.btnTxt, { color: '#0B0B0C' }]}>{alvoPos ? 'Continuar' : 'Assistir'} T{alvo.temp} · E{alvoEp.num}</Text>
               </Pressable>
             ) : null}
+            <View style={{ flex: 1 }} />
             <Pressable onPress={async () => { if (!lista) return; const on = await alternarFavorito(lista.id, item); setFav(on); if (on) garantirPermissao(); }} style={[s.btn, s.btnIcone]} accessibilityLabel={fav ? 'Tirar dos favoritos' : 'Favoritar'}>
               <Ionicons name={fav ? 'star' : 'star-outline'} size={15} color={fav ? COR.amarelo : '#FFF'} />
             </Pressable>
@@ -165,7 +175,7 @@ export default function Serie() {
                 data={t?.eps || []}
                 keyExtractor={(e) => e.id}
                 ListHeaderComponent={<Text style={s.epRot}>EPISÓDIOS{vistosNaTemp ? `  ·  ${vistosNaTemp} de ${t?.eps.length} assistidos` : ''}</Text>}
-                contentContainerStyle={{ paddingTop: 14, paddingBottom: 50, paddingRight: 12 }}
+                contentContainerStyle={{ paddingTop: 14, paddingBottom: 50, paddingRight: folgaD }}
                 renderItem={({ item: e, index }) => <CardEp ep={e} visto={!!vis[e.url]} pos={pos[e.url]} onPress={() => abrirEp(info, temp, index)} baixar={lista ? <IconeBaixar lista={lista.id} faixa={faixaEp(temp, e)} onAssistir={() => abrirEp(info, temp, index)} /> : null} />}
               />
             )}
@@ -228,6 +238,24 @@ function CardEp({ ep, visto, pos, onPress, baixar: btn }: { ep: Episodio; visto:
   );
 }
 
+function alvoEp0(x: InfoSerie | null, a: { temp: string; idx: number } | null, po: Record<string, Posicao>) {
+  const u = a && x ? x.temporadas.find((t) => t.num === a.temp)?.eps[a.idx]?.url : undefined;
+  return !!(u && po[u]);
+}
+
+// "Continuar assistindo": o episódio que a pessoa assistia por último (se já terminou, o seguinte)
+function epDoRecente(x: InfoSerie, t?: string, e?: string, vi: Record<string, 1> = {}) {
+  if (!t || !e) return null;
+  const ti = x.temporadas.findIndex((s) => Number(s.num) === Number(t));
+  if (ti < 0) return null;
+  const idx = x.temporadas[ti].eps.findIndex((ep) => Number(ep.num) === Number(e));
+  if (idx < 0) return null;
+  if (!vi[x.temporadas[ti].eps[idx].url]) return { temp: x.temporadas[ti].num, idx };
+  if (idx + 1 < x.temporadas[ti].eps.length) return { temp: x.temporadas[ti].num, idx: idx + 1 };
+  if (ti + 1 < x.temporadas.length && x.temporadas[ti + 1].eps.length) return { temp: x.temporadas[ti + 1].num, idx: 0 };
+  return { temp: x.temporadas[ti].num, idx };
+}
+
 // Abre no episódio começado; senão no seguinte ao último visto
 function proximoAssistir(x: InfoSerie, po: Record<string, Posicao>, vi: Record<string, 1>) {
   let ultimo: { temp: string; idx: number } | null = null;
@@ -245,20 +273,20 @@ function proximoAssistir(x: InfoSerie, po: Record<string, Posicao>, vi: Record<s
 
 const s = StyleSheet.create({
   voltar: { position: 'absolute', top: 12, left: 16, zIndex: 2, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
-  colInfo: { width: 370, flexGrow: 0 },
+  colInfo: { flexGrow: 0 },
   // centralizado na altura: sem o vão vazio embaixo; com a sinopse aberta, rola
-  colInfoDentro: { flexGrow: 1, justifyContent: 'center', paddingLeft: 64, paddingRight: 18, paddingTop: 56, paddingBottom: 24 },
+  colInfoDentro: { flexGrow: 1, justifyContent: 'center', paddingLeft: 28, paddingRight: 20, paddingTop: 58, paddingBottom: 20 },
   rot: { fontFamily: FONTE.titulo, fontSize: 11, color: COR.roxoClaro, letterSpacing: 0.6 },
-  tit: { fontFamily: FONTE.titulo, fontSize: 21, color: COR.texto, lineHeight: 26, marginTop: 2 },
+  tit: { fontFamily: FONTE.titulo, fontSize: 24, color: COR.texto, lineHeight: 29, marginTop: 2 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
   nota: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   notaTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: COR.amarelo },
-  metaTxt: { flex: 1, fontFamily: FONTE.texto, fontSize: 11, color: COR.texto2 },
-  sinopse: { fontFamily: FONTE.texto, fontSize: 11.5, color: '#C9CED9', lineHeight: 17, marginTop: 8 },
-  btn: { height: 34, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
-  btnIcone: { width: 34, paddingHorizontal: 0, justifyContent: 'center' },
-  btnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
-  seletor: { marginTop: 14, height: 38, borderRadius: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COR.superficie, borderWidth: 1, borderColor: COR.borda },
+  metaTxt: { flex: 1, fontFamily: FONTE.texto, fontSize: 12, color: COR.texto2 },
+  sinopse: { fontFamily: FONTE.texto, fontSize: 12.5, color: '#C9CED9', lineHeight: 19, marginTop: 10 },
+  btn: { height: 38, borderRadius: 11, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  btnIcone: { width: 38, paddingHorizontal: 0, justifyContent: 'center' },
+  btnTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF' },
+  seletor: { marginTop: 14, height: 42, borderRadius: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COR.superficie, borderWidth: 1, borderColor: COR.borda },
   seletorTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF' },
   seletorSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
   epRot: { fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado, letterSpacing: 0.6, marginBottom: 6, marginLeft: 8 },

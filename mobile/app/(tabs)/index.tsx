@@ -95,7 +95,7 @@ export default function Inicio() {
     const a = !daqui(r) ? achados[r.base] : undefined;
     if (a && lista) {
       const it = a.item;
-      if (it.tipo === 'series') return router.push({ pathname: '/serie/[id]', params: { id: it.id, nome: it.nome, img: it.img, tocar: '1' } });
+      if (it.tipo === 'series') return router.push({ pathname: '/serie/[id]', params: { id: it.id, nome: it.nome, img: it.img, tocar: '1', t: r.temporada || '', e: r.episodio || '' } });
       if (it.tipo === 'live') return router.push({ pathname: '/(tabs)/aovivo', params: { canal: it.id, cat: it.cat || '' } });
       tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0);
       return router.push('/player');
@@ -103,7 +103,7 @@ export default function Inicio() {
     abrirAqui(r);
   };
   const abrirAqui = (r: Recente) => {
-    if (r.item.tipo === 'series' && r.serieId) return router.push({ pathname: '/serie/[id]', params: { id: r.serieId, nome: r.titulo, img: r.item.img, tocar: '1' } });
+    if (r.item.tipo === 'series' && r.serieId) return router.push({ pathname: '/serie/[id]', params: { id: r.serieId, nome: r.titulo, img: r.item.img, tocar: '1', t: r.temporada || '', e: r.episodio || '' } });
     if (r.item.tipo === 'live') return router.push({ pathname: '/(tabs)/aovivo', params: { canal: r.item.id, cat: r.item.cat || '' } });
     tocar([{ url: r.url, titulo: r.titulo, sub: r.sub, tipo: 'vod', item: r.item, img: r.item.img }], 0);
     router.push('/player');

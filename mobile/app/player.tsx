@@ -79,6 +79,7 @@ export default function Player() {
   const [cadeado, setCadeado] = useState(false); // cadeado visível enquanto bloqueado
   const [dicaSinc, setDicaSinc] = useState(false); // depois de um salto grande com legenda: "ficou fora?"
   const [toque2, setToque2] = useState<'' | 'esq' | 'dir'>('');
+  const [rapido, setRapido] = useState(false); // segurando a tela: 2×
   const [toqueSoma, setToqueSoma] = useState(10); // toques seguidos somam: +10, +20, +30…
   const { width: larg, height: alt } = useWindowDimensions();
 
@@ -389,16 +390,24 @@ export default function Player() {
 
   // ---------- gestos sobre o vídeo ----------
   const ult = useRef<any>({});
-  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular, travado, dur };
-  const g = useRef({ x0: 0, modo: '' as '' | 'brilho' | 'volume' | 'busca', v0: 0, alvo: 0, tc: null as any, ultimoToque: 0, lado: '', serie: 0, tSerie: 0, timer: null as any, t2: null as any, t3: null as any });
+  ult.current = { live, larg, alt, alternarUi: () => (ui ? setUi(false) : mostrarUi()), pular, travado, dur, vel };
+  const soltarRapido = () => { const G = g.current; clearTimeout(G.tRap); if (!G.rap) return; G.rap = false; player.playbackRate = ult.current.vel || 1; setRapido(false); };
+  const g = useRef({ x0: 0, modo: '' as '' | 'brilho' | 'volume' | 'busca', v0: 0, alvo: 0, tc: null as any, ultimoToque: 0, lado: '', serie: 0, tSerie: 0, rap: false, tRap: null as any, timer: null as any, t2: null as any, t3: null as any });
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => true,
-    onPanResponderGrant: (e) => { g.current.x0 = e.nativeEvent.pageX; g.current.modo = ''; },
+    onPanResponderGrant: (e) => {
+      const G = g.current, c = ult.current;
+      G.x0 = e.nativeEvent.pageX; G.modo = ''; G.rap = false; clearTimeout(G.tRap);
+      // segurar parado 0,5 s = 2× enquanto o dedo estiver na tela (filmes/episódios)
+      if (!c.live && !c.travado && c.dur > 0) G.tRap = setTimeout(() => { if (G.modo) return; G.rap = true; player.playbackRate = 2; setRapido(true); }, 500);
+    },
+    onPanResponderTerminate: () => soltarRapido(),
     onPanResponderMove: (_, st) => {
       const c = ult.current, G = g.current;
-      if (c.travado) return;
+      if (c.travado || G.rap) return;
+      if (Math.abs(st.dx) > 10 || Math.abs(st.dy) > 10) clearTimeout(G.tRap);
       if (G.modo === 'busca') {
         // largura da tela = 3 min; arrastar devagar dá precisão de segundos
         G.alvo = Math.max(0, Math.min(Math.max(0, c.dur - 3), G.v0 + (st.dx / c.larg) * 180));
@@ -423,6 +432,8 @@ export default function Player() {
     },
     onPanResponderRelease: (_, st) => {
       const c = ult.current, G = g.current;
+      clearTimeout(G.tRap);
+      if (G.rap) { soltarRapido(); return; }
       if (c.travado) {
         // bloqueada: um toque só mostra o cadeado por 3 s
         if (Math.abs(st.dx) < 14 && Math.abs(st.dy) < 14) { setCadeado(true); clearTimeout(G.tc); G.tc = setTimeout(() => setCadeado(false), 3000); }
@@ -503,6 +514,12 @@ export default function Player() {
             <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { setDicaSinc(false); setPainel('sinc'); mostrarUi(true); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Sincronizar</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setDicaSinc(false)}><Text style={s.cardBtnTxt}>Está certa</Text></Pressable>
           </View>
+        </View>
+      ) : null}
+      {rapido && !pip ? (
+        <View pointerEvents="none" style={s.rapido}>
+          <Text style={s.rapidoTxt}>2×</Text>
+          <Ionicons name="play-forward" size={14} color="#FFF" />
         </View>
       ) : null}
       {toque2 && !pip ? (
@@ -785,6 +802,8 @@ const s = StyleSheet.create({
   buscaAlvo: { fontFamily: FONTE.texto, fontSize: 13, color: 'rgba(255,255,255,0.8)' },
   previa: { position: 'absolute', bottom: 58, width: 168, marginLeft: -84, alignItems: 'center', gap: 6 },
   previaTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
+  rapido: { position: 'absolute', top: 18, alignSelf: 'center', height: 34, borderRadius: 17, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.6)' },
+  rapidoTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF' },
   cadeado: { position: 'absolute', alignSelf: 'center', bottom: 28, height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.95)' },
   cadeadoTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   dica: { position: 'absolute', right: 22, top: 22, width: 290, padding: 14, borderRadius: 16, backgroundColor: 'rgba(16,16,22,0.94)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },

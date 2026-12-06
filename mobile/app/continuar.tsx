@@ -23,12 +23,12 @@ export default function Continuar() {
         const tipo = r.item.tipo;
         const it = (completoNaMemoria(lista, tipo) || []).find((x) => (tipo === 'live' ? chaveCanal(x.nome) : tipo === 'vod' ? chaveFilme(x.nome) : chaveSerie(x.nome)) === r.base);
         if (!it) return router.replace('/(tabs)');
-        if (tipo === 'series') return router.replace({ pathname: '/serie/[id]', params: { id: it.id, nome: it.nome, img: it.img, tocar: '1' } });
+        if (tipo === 'series') return router.replace({ pathname: '/serie/[id]', params: { id: it.id, nome: it.nome, img: it.img, tocar: '1', t: r.temporada || '', e: r.episodio || '' } });
         if (tipo === 'live') return router.replace({ pathname: '/(tabs)/aovivo', params: { canal: it.id, cat: it.cat || '' } });
         tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0);
         return router.replace('/player');
       }
-      if (r.item.tipo === 'series' && r.serieId) return router.replace({ pathname: '/serie/[id]', params: { id: r.serieId, nome: r.titulo, img: r.item.img, tocar: '1' } });
+      if (r.item.tipo === 'series' && r.serieId) return router.replace({ pathname: '/serie/[id]', params: { id: r.serieId, nome: r.titulo, img: r.item.img, tocar: '1', t: r.temporada || '', e: r.episodio || '' } });
       if (r.item.tipo === 'live') return router.replace({ pathname: '/(tabs)/aovivo', params: { canal: r.item.id, cat: r.item.cat || '' } });
       tocar([{ url: r.url, titulo: r.titulo, sub: r.sub, tipo: 'vod', item: r.item, img: r.item.img }], 0);
       router.replace('/player');
