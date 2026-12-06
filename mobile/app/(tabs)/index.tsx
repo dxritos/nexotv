@@ -144,9 +144,9 @@ export default function Inicio() {
       <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} scrollEventThrottle={64} onScroll={(e) => { const r = e.nativeEvent.contentOffset.y > 4; if (r !== rolou) setRolou(r); }}>
       <View style={[s.cards, { gap, height: hCard }]}>
-        <CardSecao img={require('../../assets/hcard_live.png')} titulo="TV ao vivo" sub={tot.live == null ? 'Ver canais' : `${n(tot.live)} canais`} h={hCard} w={wLive} grande onPress={() => router.push('/(tabs)/aovivo')} />
-        <CardSecao img={require('../../assets/hcard_vod.png')} titulo="Filmes" sub={tot.vod == null ? 'Ver categorias' : `${n(tot.vod)} títulos`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/filmes')} />
-        <CardSecao img={require('../../assets/hcard_series.png')} titulo="Séries" sub={tot.series == null ? 'Ver categorias' : `${n(tot.series)} séries`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/series')} />
+        <CardSecao img={require('../../assets/wcard_live.png')} titulo="TV ao vivo" sub={tot.live == null ? 'Ver canais' : `${n(tot.live)} canais`} h={hCard} w={wLive} grande onPress={() => router.push('/(tabs)/aovivo')} />
+        <CardSecao img={require('../../assets/wcard_vod.png')} titulo="Filmes" sub={tot.vod == null ? 'Ver categorias' : `${n(tot.vod)} títulos`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/filmes')} />
+        <CardSecao img={require('../../assets/wcard_series.png')} titulo="Séries" sub={tot.series == null ? 'Ver categorias' : `${n(tot.series)} séries`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/series')} />
       </View>
 
       {continuar.length ? (
@@ -256,7 +256,8 @@ function Campo({ k, v, cor }: { k: string; v: string; cor?: string }) {
 function CardSecao({ img, titulo, sub, w, h, grande, onPress }: { img: any; titulo: string; sub: string; w: number; h: number; grande?: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.card, { width: w, height: h }, pressed && { transform: [{ scale: 0.98 }] }]}>
-      <Image source={img} style={StyleSheet.absoluteFill} contentFit="cover" />
+      {/* arte deitada (tools/gen_card_largo.py): o desenho fica à direita; em card mais estreito corta o fundo da esquerda */}
+      <Image source={img} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="right" />
       <LinearGradient colors={['transparent', 'rgba(8,9,13,0.88)']} locations={[0.4, 1]} style={StyleSheet.absoluteFill} />
       <View style={{ position: 'absolute', left: 16, bottom: 12 }}>
         <Text style={[s.cardTit, grande && { fontSize: 17 }]}>{titulo}</Text>
