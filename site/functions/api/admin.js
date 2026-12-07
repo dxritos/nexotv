@@ -94,14 +94,16 @@ export async function onRequestGet({ request, env }) {
   }
 
   // Resumo da visão geral
+  const CONTA = "CASE WHEN playlists.type = 'xtream' THEN lower(playlists.dns) || '|' || lower(playlists.username) ELSE lower(playlists.url) END";
   if (action === 'overview') {
     const um = async (sql, ...a) => (await d.prepare(sql).bind(...a).first())?.n ?? 0;
     const t = now();
     return json({
       aparelhos: await um('SELECT COUNT(*) AS n FROM devices'),
       online: await um('SELECT COUNT(*) AS n FROM device_status WHERE at > ?', t - 150),
-      listas: await um('SELECT COUNT(*) AS n FROM playlists'),
-      vencendo: await um('SELECT COUNT(DISTINCT playlist_id) AS n FROM list_status WHERE ok = 1 AND exp > 0 AND exp < ?', t + 7 * 86400),
+      // a mesma conta (servidor + usuário, ou o mesmo link M3U) em vários aparelhos conta como uma lista só
+      listas: await um(`SELECT COUNT(DISTINCT ${CONTA}) AS n FROM playlists`),
+      vencendo: await um(`SELECT COUNT(DISTINCT ${CONTA}) AS n FROM playlists JOIN list_status s ON s.playlist_id = playlists.id WHERE s.ok = 1 AND s.exp > 0 AND s.exp < ?`, t + 7 * 86400),
       erros24: await um('SELECT COUNT(*) AS n FROM diag WHERE at > ?', t - 86400),
       acessosErrados: await um('SELECT COUNT(*) AS n FROM admin_log WHERE ok = 0 AND at > ?', t - 7 * 86400),
       ocultos: await um('SELECT COUNT(*) AS n FROM chan_hide'),

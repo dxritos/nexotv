@@ -453,7 +453,7 @@ async function carregarListas(refresh) {
     }
     const rows = [...byAcc.values()].sort((a, b) => (a.ok && a.exp ? a.exp : 9e12) - (b.ok && b.exp ? b.exp : 9e12));
     venc = rows.filter((x) => x.ok && x.exp).map((x) => ({ ...x, ...daysLeft(x.exp) })).filter((x) => x.c !== 'ok');
-    $('#nav-li').textContent = r.lists.length || '';
+    $('#nav-li').textContent = rows.length || ''; // a mesma conta em vários aparelhos conta como uma lista
     $('#exp-list').innerHTML = tabela('tbl-li', ['Lista', 'Aparelhos', 'Servidor', 'Vencimento', 'Conexões', ''], rows.map((x) => {
       let vence = '<span class="muted">—</span>', con = '<span class="muted">—</span>';
       if (!x.canCheck) vence = '<span class="badge">M3U · sem dados da conta</span>';
@@ -471,7 +471,8 @@ async function carregarListas(refresh) {
         <td class="full"><div class="acts"><button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
     }), 'Nenhuma lista cadastrada. Use "+ Adicionar lista".');
     const last = Math.max(0, ...r.lists.map((x) => x.checked_at || 0));
-    $('#exp-sub').textContent = `${r.lists.length} lista(s) em ${new Set(r.lists.map((x) => x.mac)).size} aparelho(s)` + (last ? ` · servidores consultados ${ago(last)}` : '');
+    const nAp = new Set(r.lists.map((x) => x.mac)).size;
+    $('#exp-sub').textContent = `${rows.length} ${rows.length === 1 ? 'lista' : 'listas'} em ${nAp} ${nAp === 1 ? 'aparelho' : 'aparelhos'}` + (last ? ` · servidores consultados ${ago(last)}` : '');
     if (viewAtual === 'geral') desenharAgora();
   } catch (err) { $('#exp-list').innerHTML = `<p class="empty err-txt">${esc(err.message)}</p>`; }
   $('#exp-refresh').disabled = false; $('#exp-refresh').textContent = 'Verificar agora';
