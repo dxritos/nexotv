@@ -13,10 +13,12 @@ export type Hls = { destroy: () => void };
 let carregando: Promise<any> | null = null;
 function pegarHls(): Promise<any> {
   if (!carregando) {
-    carregando = import('hls.js').then((m) => m.default).catch(async () => {
-      await new Promise((r) => setTimeout(r, 300)); // 2ª tentativa
-      return (await import('hls.js')).default;
-    });
+    // no export web do Expo o 1º import às vezes chega antes do arquivo à parte terminar de carregar: tenta de novo
+    carregando = (async () => {
+      for (let i = 0; ; i++) {
+        try { return (await import('hls.js')).default; } catch (e) { if (i >= 5) throw e; await new Promise((r) => setTimeout(r, 300)); }
+      }
+    })();
     carregando.catch(() => { carregando = null; });
   }
   return carregando;
