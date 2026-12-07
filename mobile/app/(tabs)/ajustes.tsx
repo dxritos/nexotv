@@ -59,7 +59,8 @@ export default function Ajustes() {
 
   return (
     <SafeAreaView edges={['top', 'right']} style={{ flex: 1, backgroundColor: COR.fundo }}>
-      <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 14 }}>
+      {/* no PC só aqui dá para selecionar texto (ID e senha do aparelho) */}
+      <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 14 }} {...({ dataSet: { selecionavel: '1' } } as any)}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={s.titulo}>Ajustes</Text>
           {msg ? <Text style={s.msg}>{msg}</Text> : null}

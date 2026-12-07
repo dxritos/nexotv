@@ -10,6 +10,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AvisoAtualizacao from '@/components/AvisoAtualizacao';
+import { ligarPC } from '@/lib/teclado';
 import { capturarErros, conferirFechamento, enviarErro, resumoErro } from '@/lib/rastro';
 import { SITE } from '@/lib/site';
 import MiniPlayer from '@/components/MiniPlayer';
@@ -77,7 +78,8 @@ export default function Raiz() {
         if (router.canGoBack()) router.back();
       };
       window.addEventListener('keydown', esc);
-      return () => window.removeEventListener('keydown', esc);
+      const desligar = ligarPC(); // visual de app + setas/Enter em todas as telas
+      return () => { window.removeEventListener('keydown', esc); desligar(); };
     }
     prepararNotificacoes();
     registrarNovidades();

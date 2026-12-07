@@ -399,6 +399,11 @@ export default function Player() {
     router.back();
   };
   abrirNoMpvRef.current = abrirNoMpv;
+  // janelinha: no celular, o PiP do Android; no PC, a janela flutuante do Chromium (fica por cima dos outros programas)
+  const abrirJanelinha = () => {
+    if (ehPC && pc) pc.telaCheia(false);
+    video.current?.startPictureInPicture().catch(() => avisar(ehPC ? 'Janelinha indisponível para este vídeo' : 'Janelinha indisponível neste celular'));
+  };
   const alternarTelaCheia = () => {
     if (pc) pc.telaCheia();
     else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
@@ -543,7 +548,7 @@ export default function Player() {
     setGesto({ tipo: 'volume', v }); clearTimeout(g.current.t3); g.current.t3 = setTimeout(() => setGesto(null), 900);
   };
   const atalhos = useRef<any>({});
-  atalhos.current = { mudarVolume, trocarCanal, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  atalhos.current = { mudarVolume, trocarCanal, abrirJanelinha, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     let ultMov = 0;
@@ -560,6 +565,7 @@ export default function Player() {
       else if (k === 'm' || k === 'M') { player.muted = !player.muted; a.mudarVolume(0); }
       else if (k === 'n' || k === 'N') a.abrirProx();
       else if (k === 'i' || k === 'I') a.alternarDiag();
+      else if ((k === 'p' || k === 'P') && ehPC) a.abrirJanelinha();
       else if (k === 'Escape') { e.preventDefault(); if (c.painel) c.setPainel(''); else if (c.telaCheia) c.alternarTelaCheia(); else c.sair(); }
     };
     const mover = () => { const t = Date.now(); if (t - ultMov > 250) { ultMov = t; if (!ult.current.travado) ult.current.mostrarUi(); } };
@@ -657,6 +663,16 @@ export default function Player() {
           </View>
         </View>
       ) : null}
+      {pip && ehPC ? (
+        <View style={[StyleSheet.absoluteFill, s.centro, { backgroundColor: '#000', gap: 8 }]}>
+          <Ionicons name="tablet-landscape-outline" size={30} color={COR.roxoClaro} />
+          <Text style={s.dicaTit}>Tocando na janelinha</Text>
+          <Text style={s.dicaSub}>Ela fica por cima dos outros programas. Pode minimizar o NexoTV.</Text>
+          <Pressable style={s.voltarPip} onPress={() => { if (typeof document !== 'undefined') document.exitPictureInPicture?.().catch(() => {}); }} testID="voltar-janelinha">
+            <Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Voltar para cá</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {noMpv ? (
         <View style={[StyleSheet.absoluteFill, s.centro, { backgroundColor: '#000', gap: 8 }]}>
           <Ionicons name="tv-outline" size={34} color={COR.roxoClaro} />
@@ -692,7 +708,7 @@ export default function Player() {
       {msg ? <View style={[s.centro, { justifyContent: 'flex-start', paddingTop: 72 }]} pointerEvents="none"><Text style={s.msg}>{msg}</Text></View> : null}
       {aviso ? <View style={s.centro} pointerEvents="none"><Text style={s.aviso}>{aviso}</Text></View> : null}
 
-      {ui && !pip && !travado ? (
+      {ui && !pip && !travado && !noMpv ? (
         <>
           <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.7)', 'transparent']} style={[s.grad, { top: 0 }]} />
           <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.85)']} style={[s.grad, { bottom: 0, height: 150 }]} />
@@ -716,8 +732,8 @@ export default function Player() {
               <Pressable accessibilityLabel="Minimizar" testID="minimizar" hitSlop={6} onPress={minimizar} style={s.redondo}>
                 <Ionicons name="chevron-down" size={20} color="#FFF" />
               </Pressable>
-              {Platform.OS !== 'web' ? (
-                <Pressable accessibilityLabel="Janelinha" hitSlop={6} style={s.redondo} onPress={() => video.current?.startPictureInPicture().catch(() => avisar('Janelinha indisponível neste celular'))}>
+              {Platform.OS !== 'web' || ehPC ? (
+                <Pressable accessibilityLabel="Janelinha" testID="janelinha" hitSlop={6} style={s.redondo} onPress={abrirJanelinha}>
                   <Ionicons name="tablet-landscape-outline" size={18} color="#FFF" />
                 </Pressable>
               ) : null}
@@ -1000,6 +1016,7 @@ const s = StyleSheet.create({
   cardRot: { fontFamily: FONTE.titulo, fontSize: 10, color: COR.roxoClaro, letterSpacing: 0.6 },
   cardTit: { fontFamily: FONTE.titulo, fontSize: 13.5, color: '#FFF', marginTop: 2 },
   cardSub: { fontFamily: FONTE.texto, fontSize: 11, color: COR.mudo },
+  voltarPip: { height: 38, paddingHorizontal: 18, marginTop: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF' },
   cardBtn: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   cardBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
   veu: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
