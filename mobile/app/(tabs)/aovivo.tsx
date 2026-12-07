@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { CHEIO } from '@/lib/pc';
+import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -46,14 +47,24 @@ export default function AoVivo() {
   const foco = useRef(true);
 
   const player = useVideoPlayer(null, (p) => { p.muted = false; });
+  // PC: .m3u8 pelo hls.js (o leitor do Chromium travava no Windows)
+  const vref = useRef<any>(null);
+  const hls = useRef(controleHls()).current;
+  useEffect(() => () => hls.soltar(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const tocarMini = (url: string | null) => {
+    hls.soltar();
+    if (url && usaHlsJs(url)) { player.replace(null); hls.ligar(() => videoDoRef(vref), url, () => setErroMini('Este canal está fora do ar agora.')); return; }
+    player.replace(url);
+    if (url) player.play();
+  };
 
   useFocusEffect(useCallback(() => {
     foco.current = true;
     if (!lista) return;
     favoritos(lista.id, 'live').then((f) => marcasDaLista(lista, 'g_favs', f, ['live'], (it) => setFavs(new Set(it.map((x) => x.id)))));
     recentes(lista.id).then((r) => semAdulto(r.filter((x) => x.item.tipo === 'live'), [lista], (x) => ({ item: x.item, titulo: x.titulo, lista: lista.id }))).then((r) => setVistos(r.map((x) => x.item.id)));
-    if (sel) { player.replace(urlDe(lista, sel)); player.play(); }
-    return () => { foco.current = false; player.pause(); player.replace(null); };
+    if (sel) tocarMini(urlDe(lista, sel));
+    return () => { foco.current = false; player.pause(); tocarMini(null); };
   }, [lista, sel?.id])); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -96,14 +107,13 @@ export default function AoVivo() {
     if (sel?.id === it.id) return telaCheia(it);
     setSel(it);
     setErroMini('');
-    player.replace(urlDe(lista, it));
-    player.play();
+    tocarMini(urlDe(lista, it));
   }
   function telaCheia(it: Item) {
     if (!lista) return;
     const i = Math.max(0, canais.findIndex((x) => x.id === it.id));
     player.pause();
-    player.replace(null);
+    tocarMini(null);
     tocar(canais.map((c) => ({ url: urlDe(lista, c), titulo: c.nome, sub: nomeCat.get(c.cat || ''), tipo: 'live' as const, item: c, img: c.img })), i);
     router.push('/player');
   }
@@ -165,7 +175,7 @@ export default function AoVivo() {
 
       <View style={s.colMini}>
         <Pressable onPress={() => sel && telaCheia(sel)} style={s.mini}>
-          {sel ? <VideoView player={player} style={[StyleSheet.absoluteFill, CHEIO]} contentFit="contain" nativeControls={false} /> : (
+          {sel ? <VideoView ref={vref} player={player} style={[StyleSheet.absoluteFill, CHEIO]} contentFit="contain" nativeControls={false} /> : (
             <View style={s.miniVazio}><Ionicons name="tv-outline" size={28} color={COR.apagado} /><Text style={s.miniVazioTxt}>Escolha um canal</Text></View>
           )}
           {sel ? <View style={s.aoVivo}><Text style={s.aoVivoTxt}>AO VIVO</Text></View> : null}

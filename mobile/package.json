@@ -44,6 +44,7 @@
     "expo-task-manager": "~57.0.24",
     "expo-updates": "~57.0.29",
     "expo-video": "~57.0.2",
+    "hls.js": "^1.7.4",
     "qrcode-generator": "^2.0.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",

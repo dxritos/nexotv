@@ -28,6 +28,7 @@ import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, fal
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
+import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -93,7 +94,9 @@ export default function Player() {
   const { width: larg, height: alt } = useWindowDimensions();
 
   // fonte inicial fixa: o mesmo player troca de vídeo com replace (não recria a cada canal/episódio)
-  const [fonte0] = useState(() => fonte(atual()));
+  // PC + .m3u8: começa vazio e o hls.js liga no <video> logo depois (ver carregar)
+  const [fonte0] = useState(() => { const f = atual(); return f && usaHlsJs(f.url) && !arquivoDe(f.url) ? null : fonte(f); });
+  const hls = useRef(controleHls()).current;
   const iniciado = useRef(false);
   const brilho = useRef(0.5);
   const volSistema = useRef(0.5); // volume do celular (o mesmo dos botões laterais)
@@ -103,11 +106,22 @@ export default function Player() {
     p.play();
   });
   const live = faixa?.tipo === 'live';
+  const carregar = (f: Faixa) => {
+    hls.soltar();
+    if (usaHlsJs(f.url) && !arquivoDe(f.url)) {
+      player.replace(null);
+      hls.ligar(() => videoDoRef(video), f.url, (d) => { if (pc && !saindo.current) abrirNoMpvRef.current?.(); else setMsg(`Não foi possível reproduzir. ${d}`); });
+      return;
+    }
+    player.replace(fonte(f)); player.play();
+  };
+  const abrirNoMpvRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => hls.soltar(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const meuId = useRef(0);
   useEffect(() => {
     const id = ++ativo; meuId.current = id;
     const t = setInterval(() => {
-      if (ativo !== id && !saindo.current) { saindo.current = true; try { player.pause(); player.replace(null); } catch { /* ok */ } }
+      if (ativo !== id && !saindo.current) { saindo.current = true; hls.soltar(); try { player.pause(); player.replace(null); } catch { /* ok */ } }
     }, 500);
     return () => clearInterval(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,7 +173,7 @@ export default function Player() {
       });
     }
     if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv(); return; }
-    if (iniciado.current) { player.replace(fonte(faixa)); player.play(); }
+    if (iniciado.current || (usaHlsJs(faixa.url) && !arquivoDe(faixa.url))) carregar(faixa);
     iniciado.current = true;
     mostrarUi();
   }, [faixa?.url, lista]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -191,7 +205,7 @@ export default function Player() {
         if (tentativas.current < TENTATIVAS) {
           tentativas.current += 1;
           setMsg(`Sinal perdido. Reconectando (tentativa ${tentativas.current} de ${TENTATIVAS})…`);
-          setTimeout(() => { if (faixa && !saindo.current && tentativas.current <= TENTATIVAS) { player.replace(fonte(faixa)); player.play(); } }, 3000);
+          setTimeout(() => { if (faixa && !saindo.current && tentativas.current <= TENTATIVAS) carregar(faixa); }, 3000);
         } else {
           setCarregando(false);
           setMsg(live ? 'Este canal está fora do ar agora. Escolha outro em Canais.' : `Não foi possível reproduzir. ${error?.message || ''}`);
@@ -371,6 +385,7 @@ export default function Player() {
     const f = faixa;
     const inicio = live ? 0 : player.currentTime || retomar.current || 0;
     saindo.current = true; // o player embutido para de reconectar e solta a conexão com o servidor
+    hls.soltar();
     try { player.pause(); player.replace(null); } catch { /* ok */ }
     setNoMpv(true); setDicaMpv(''); setMsg(''); setCarregando(false);
     const r = await pc.mpv({ url: f.url, titulo: [f.titulo, f.sub].filter(Boolean).join(' · '), inicio });
@@ -383,6 +398,7 @@ export default function Player() {
     status('home', null);
     router.back();
   };
+  abrirNoMpvRef.current = abrirNoMpv;
   const alternarTelaCheia = () => {
     if (pc) pc.telaCheia();
     else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
@@ -422,6 +438,7 @@ export default function Player() {
     const pos = live ? 0 : player.currentTime || 0;
     // solta a conexão com o servidor antes do mini abrir a dele (listas com 1 conexão só)
     saindo.current = true;
+    hls.soltar();
     player.pause();
     try { player.replace(null); } catch { /* ok */ }
     abrirMini({ faixas: todas(), indice: indice(), pos });
