@@ -484,13 +484,21 @@ let telasT = null;
 function fecharTelas() { clearTimeout(telasT); telasT = null; $('#dlg-telas').close(); }
 $('#telas-fechar').addEventListener('click', fecharTelas);
 $('#telas-ok').addEventListener('click', fecharTelas);
-async function testarTelas(pid) {
+// 1º: quantas telas cada aparelho abre (com um aparelho só, 3 simula 3 telas nele)
+function testarTelas(pid) {
+  clearTimeout(telasT);
+  $('#telas-corpo').innerHTML = `<p class="telas-topo">Quantas telas abrir em cada aparelho?</p>
+    <div class="telas-n">${[1, 2, 3].map((n) => `<button class="btn btn-ghost btn-sm" type="button" data-n="${n}">${n} ${n === 1 ? 'tela' : 'telas'}</button>`).join('')}</div>
+    <p class="muted telas-fora">Só tem um celular à mão? Escolha 3: ele abre 3 canais ao mesmo tempo. Alguns provedores contam várias telas do mesmo aparelho como uma só; o número que o servidor informar no meio do teste tira a dúvida.</p>`;
+  $('#dlg-telas').showModal();
+  $('#telas-corpo').querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => rodarTelas(pid, Number(b.dataset.n))));
+}
+async function rodarTelas(pid, porAparelho) {
   clearTimeout(telasT);
   const corpo = $('#telas-corpo');
   corpo.innerHTML = '<p class="muted">Pedindo aos aparelhos…</p>';
-  $('#dlg-telas').showModal();
   let r;
-  try { r = await api('POST', null, { action: 'telascriar', pid }); }
+  try { r = await api('POST', null, { action: 'telascriar', pid, porAparelho }); }
   catch (err) { corpo.innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`; return; }
   const dif = r.agora - Date.now() / 1000; // relógio do site x deste navegador
   const fechados = r.fechados.length ? `<p class="muted telas-fora">Fora do teste: ${r.fechados.map((x) => esc(x.nome) + (x.tv ? ' (a TV não participa)' : ' (app fechado)')).join(', ')}.</p>` : '';
@@ -502,7 +510,9 @@ async function testarTelas(pid) {
     const res = st ? st.res : {};
     const aps = st ? st.aparelhos : r.aparelhos;
     const responderam = aps.filter((a) => res[a.mac]).length;
-    const ok = aps.filter((a) => res[a.mac] && res[a.mac].ok).length;
+    const n = (st && st.n) || r.n || 1;
+    const total = aps.length * n; // telas pedidas no total
+    const ok = aps.reduce((s, a) => s + (res[a.mac] ? (res[a.mac].okN ?? (res[a.mac].ok ? 1 : 0)) : 0), 0); // telas que assistiram
     const acabou = responderam === aps.length || corrido > 75;
     const topo = falta > 0 ? `Começa em <b>${falta} s</b>. Deixe o NexoTV aberto nos aparelhos.`
       : !acabou ? `Assistindo ao mesmo tempo… <b>${Math.min(corrido, 30)} de 30 s</b>` : '';
@@ -516,11 +526,11 @@ async function testarTelas(pid) {
     let conclusao = '';
     if (acabou) {
       const max = st && st.srv && st.srv.ok ? st.srv.max : 0;
-      conclusao = `<p class="telas-fim"><b>${ok} de ${aps.length} ${aps.length === 1 ? 'aparelho assistiu' : 'aparelhos assistiram'} ao mesmo tempo.</b> `
-        + (ok < aps.length && ok > 0 ? `O provedor deixou só ${ok}: o limite dele ainda está em ${ok} tela(s) (contando quem mais estava assistindo).`
+      conclusao = `<p class="telas-fim"><b>${ok} de ${total} ${total === 1 ? 'tela assistiu' : 'telas assistiram'} ao mesmo tempo.</b> `
+        + (ok < total && ok > 0 ? `O provedor deixou só ${ok}: o limite dele está em ${ok} tela(s) (contando quem mais estava assistindo).`
           : max && ok > max ? `Funcionaram mais telas do que o servidor informa (${max}): a tela extra está liberada, só o número que ele mostra está desatualizado.`
-          : ok === aps.length && aps.length > 1 ? 'Todas funcionaram.' : '')
-        + (aps.length < 3 ? ' Para testar 3 telas, abra o NexoTV em mais um celular ou computador com esta lista.' : '') + '</p>';
+          : ok === total && total > 1 ? 'Todas funcionaram.' : '')
+        + (total < 3 ? ' Para testar 3 telas, escolha 3 telas por aparelho ou abra o NexoTV em mais aparelhos.' : '') + '</p>';
     }
     corpo.innerHTML = (topo ? `<p class="telas-topo">${topo}</p>` : '') + `<ul class="telas-lista">${linhas}</ul>` + srv + conclusao + fechados;
     if (!acabou && $('#dlg-telas').open) telasT = setTimeout(ver, 2000);

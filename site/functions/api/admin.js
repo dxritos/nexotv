@@ -58,7 +58,7 @@ export async function onRequestGet({ request, env }) {
     const macs = JSON.parse(t.macs);
     const { results: nomes } = await d.prepare(`SELECT mac, kind, label FROM device_meta WHERE mac IN (${macs.map(() => '?').join(',') || "''"})`).bind(...macs).all();
     const nm = new Map(nomes.map((x) => [x.mac, x.label || ({ celular: 'Celular', pc: 'Computador' }[x.kind] || 'TV') + ' ' + x.mac.slice(-5)]));
-    return json({ inicio: t.inicio, agora: now(), aparelhos: macs.map((m) => ({ mac: m, nome: nm.get(m) || m })), res: JSON.parse(t.res || '{}'), srv });
+    return json({ inicio: t.inicio, n: t.n || 1, agora: now(), aparelhos: macs.map((m) => ({ mac: m, nome: nm.get(m) || m })), res: JSON.parse(t.res || '{}'), srv });
   }
 
   if (action === 'diag') {
@@ -477,10 +477,11 @@ export async function onRequestPost({ request, env }) {
     if (!abertos.length) return fail('Nenhum celular ou computador com esta lista está com o NexoTV aberto agora. Abra o app neles (na tela inicial) e tente de novo.');
     const macs = [...new Set(abertos.map((x) => x.mac))];
     const inicio = now() + 30; // os apps perguntam ao site a cada 20 s: todos começam juntos
-    const ins = await d.prepare('INSERT INTO screen_test (pid, sig, inicio, macs, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, sig, inicio, JSON.stringify(macs), now()).run();
+    const n = Math.max(1, Math.min(4, Number(body.porAparelho) || 1)); // telas abertas em cada aparelho (simula várias no mesmo celular)
+    const ins = await d.prepare('INSERT INTO screen_test (pid, sig, inicio, macs, created_at, n) VALUES (?, ?, ?, ?, ?, ?)').bind(p.id, sig, inicio, JSON.stringify(macs), now(), n).run();
     await d.prepare('DELETE FROM screen_test WHERE created_at < ?').bind(now() - 7 * 86400).run();
-    await logEvent(env, request, 'canais', `Testou as telas da lista "${p.name}" em ${macs.length} aparelho(s)`);
-    return json({ id: ins.meta.last_row_id, inicio, agora: now(), aparelhos: abertos.filter((x, i, a) => a.findIndex((y) => y.mac === x.mac) === i).map((x) => ({ mac: x.mac, nome: nome(x) })), fechados });
+    await logEvent(env, request, 'canais', `Testou as telas da lista "${p.name}" em ${macs.length} aparelho(s), ${n} por aparelho`);
+    return json({ id: ins.meta.last_row_id, inicio, n, agora: now(), aparelhos: abertos.filter((x, i, a) => a.findIndex((y) => y.mac === x.mac) === i).map((x) => ({ mac: x.mac, nome: nome(x) })), fechados });
   }
   if (body.action === 'jobstop') {
     await d.prepare('UPDATE chan_job SET parar = 1 WHERE mac = ?').bind(normalizeMac(body.mac) || '').run();

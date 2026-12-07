@@ -26,8 +26,8 @@ export async function onRequestGet({ request, env }) {
   // "Testar telas" pedido no painel para este aparelho (ainda sem resposta dele)
   let telas = null;
   if (v >= 4) {
-    const t = await d.prepare("SELECT id, sig, inicio, res FROM screen_test WHERE inicio > ? AND macs LIKE ? ORDER BY id DESC LIMIT 1").bind(now() - 40, `%"${a.mac}"%`).first();
-    if (t && !(a.mac in JSON.parse(t.res || '{}'))) telas = { id: t.id, sig: t.sig, em: t.inicio - now(), dur: 30 };
+    const t = await d.prepare("SELECT id, sig, inicio, res, n FROM screen_test WHERE inicio > ? AND macs LIKE ? ORDER BY id DESC LIMIT 1").bind(now() - 40, `%"${a.mac}"%`).first();
+    if (t && !(a.mac in JSON.parse(t.res || '{}'))) telas = { id: t.id, sig: t.sig, em: t.inicio - now(), dur: 30, n: t.n || 1 };
   }
   const resp = (o) => json(telas ? { ...o, telas } : o);
   const j = await d.prepare('SELECT * FROM chan_job WHERE mac = ? AND fim = 0 AND parar = 0').bind(a.mac).first();
@@ -51,7 +51,7 @@ export async function onRequestPost({ request, env }) {
   // resultado do "Testar telas": grava a resposta deste aparelho (json_set: dois aparelhos ao mesmo tempo não se apagam)
   if (body.telas && body.telas.id) {
     const o = body.telas;
-    const r = JSON.stringify({ ok: !!o.ok, d: String(o.d || '').slice(0, 120), bytes: Math.max(0, Number(o.bytes) || 0), status: Number(o.status) || 0, at: now() });
+    const r = JSON.stringify({ ok: !!o.ok, d: String(o.d || '').slice(0, 120), bytes: Math.max(0, Number(o.bytes) || 0), status: Number(o.status) || 0, n: Math.max(1, Number(o.n) || 1), okN: Math.max(0, Number(o.okN ?? (o.ok ? 1 : 0)) || 0), at: now() });
     await d.prepare('UPDATE screen_test SET res = json_set(res, ?, json(?)) WHERE id = ? AND macs LIKE ?').bind(`$."${a.mac}"`, r, Number(o.id), `%"${a.mac}"%`).run();
     return json({ ok: true });
   }

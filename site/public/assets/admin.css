@@ -438,3 +438,4 @@ button.rk { cursor: pointer; } button.rk:hover { background: rgba(255, 255, 255,
 .telas-ap .sub { display: inline; margin: 0; }
 .telas-fim { margin-top: 12px; line-height: 1.5; }
 .telas-fora { font-size: 13px; margin-top: 8px; }
+.telas-n { display: flex; gap: 8px; margin: 10px 0 4px; }

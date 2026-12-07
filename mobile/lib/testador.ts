@@ -93,21 +93,27 @@ async function chamar(metodo: 'GET' | 'POST', corpo?: object) {
 
 // ---------- "Testar telas" (painel): todos os aparelhos abrem um canal da lista no mesmo segundo ----------
 const telasFeitas = new Set<number>();
-async function testarTela(t: { id: number; sig: string; em: number; dur: number }) {
+async function testarTela(t: { id: number; sig: string; em: number; dur: number; n?: number }) {
   if (telasFeitas.has(t.id)) return;
   telasFeitas.add(t.id);
-  let res: { ok: boolean; d: string; bytes: number; status: number } = { ok: false, d: 'Esta lista não está neste aparelho.', bytes: 0, status: 0 };
+  const n = Math.max(1, Math.min(4, t.n || 1)); // telas abertas neste aparelho ao mesmo tempo
+  let res: { ok: boolean; d: string; bytes: number; status: number; n?: number; okN?: number } = { ok: false, d: 'Esta lista não está neste aparelho.', bytes: 0, status: 0, n, okN: 0 };
   try {
     const l = (await lerListas()).find((x) => assinatura(x).toLowerCase() === String(t.sig).toLowerCase());
     if (l) {
-      // um canal qualquer da lista (1ª categoria que não seja adulta); .ts = uma conexão só, contínua
+      // canais diferentes (1ª categoria que não seja adulta); .ts = uma conexão contínua por canal
       const cat = (await categorias(l, 'live')).find((c) => !adulto(c.nome));
-      const canal = cat ? (await itensDaCategoria(l, 'live', cat.id))[0] : undefined;
-      if (!canal) res = { ok: false, d: 'Não achou canal para abrir.', bytes: 0, status: 0 };
+      const canais = cat ? (await itensDaCategoria(l, 'live', cat.id)).slice(0, n) : [];
+      if (!canais.length) res = { ok: false, d: 'Não achou canal para abrir.', bytes: 0, status: 0, n, okN: 0 };
       else {
-        const url = urlDe(l, canal).replace(/\.m3u8(\?|$)/, '.ts$1');
+        const urls = Array.from({ length: n }, (_, i) => urlDe(l, canais[i % canais.length]).replace(/\.m3u8(\?|$)/, '.ts$1'));
         await new Promise((ok) => setTimeout(ok, Math.max(0, t.em) * 1000));
-        res = await segurar(url, t.dur * 1000);
+        const rs = await Promise.all(urls.map((u) => segurar(u, t.dur * 1000)));
+        const okN = rs.filter((x) => x.ok).length;
+        const recusa = rs.find((x) => !x.ok);
+        res = n === 1 ? { ...rs[0], n, okN }
+          : { ok: okN === n, n, okN, bytes: rs.reduce((a, x) => a + x.bytes, 0), status: recusa?.status || 200,
+            d: `${okN} de ${n} telas assistiram 30 s` + (recusa ? ` · ${recusa.d}` : '') };
       }
     }
   } catch { res = { ok: false, d: 'Erro no aparelho.', bytes: 0, status: 0 }; }
