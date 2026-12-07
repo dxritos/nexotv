@@ -47,6 +47,10 @@ export async function guardarRecenteG(lista: Lista, r: Recente) {
 export async function removerRecenteG(base: string) {
   const novo = (await recentesG()).filter((x) => x.base !== base);
   await gravar('g_recentes', novo);
+  // lembra que foi tirado: o aparelho vinculado (lib/vinculo.ts) não traz de volta e tira de lá também
+  const tirados = await ler<Record<string, number>>('g_removidos', {});
+  tirados[base] = Date.now();
+  await gravar('g_removidos', Object.fromEntries(Object.entries(tirados).sort((a, b) => b[1] - a[1]).slice(0, 200)));
   return novo;
 }
 

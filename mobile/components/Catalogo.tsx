@@ -1,4 +1,5 @@
 // Filmes / Séries (deitado): categorias na lateral | busca, ordem e grade de pôsteres.
+import { semAdulto } from '@/lib/semAdulto';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -49,7 +50,8 @@ export default function Catalogo({ tipo }: { tipo: 'vod' | 'series' }) {
     // desta lista + os marcados em outras listas que existem nesta (achados pelo nome)
     favoritos(lista.id, tipo).then((f) => marcasDaLista(lista, 'g_favs', f, [tipo], setFavItens));
     depois(lista.id).then((d) => marcasDaLista(lista, 'g_depois', d.filter((x) => x.tipo === tipo), [tipo], setDepoisItens));
-    recentes(lista.id).then((r) => setContItens(r.filter((x) => x.item.tipo === tipo).map((x) => x.item)));
+    // "Continuar assistindo" nunca mostra adulto (mesmo com "Ocultar categorias adultas" desligado)
+    recentes(lista.id).then((r) => semAdulto(r.filter((x) => x.item.tipo === tipo), [lista], (x) => ({ item: x.item, titulo: x.titulo, lista: lista.id }), true)).then((r) => setContItens(r.map((x) => x.item)));
     if (tipo === 'vod') { posicoes(lista.id).then(setPos); vistos(lista.id).then(setVis); posicoesG().then(setPosG); vistosG().then(setVisG); }
   }, [lista, tipo]));
 

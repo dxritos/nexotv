@@ -11,7 +11,7 @@ import { ehPC } from './pc';
 const semBackup = Platform.OS === 'web' && !ehPC;
 
 const POR_LISTA = ['fav_live', 'fav_vod', 'fav_series', 'depois', 'recentes', 'pos', 'vistos'];
-const GLOBAIS = ['g_recentes', 'g_pos', 'g_vistos', 'g_migrado', 'prefs', 'downloads_wifi', 'pref_ordem_vod', 'pref_ordem_series', 'pref_cat_vod', 'pref_cat_series', 'pin_adulto', 'g_favs', 'g_depois', 'g_marcas_migrado'];
+const GLOBAIS = ['g_recentes', 'g_pos', 'g_vistos', 'g_migrado', 'prefs', 'downloads_wifi', 'pref_ordem_vod', 'pref_ordem_series', 'pref_cat_vod', 'pref_cat_series', 'pin_adulto', 'g_favs', 'g_depois', 'g_marcas_migrado', 'g_removidos'];
 const PREFIXOS = ['abertura_', 'eps_'];
 const MAX = 240 * 1024; // o site aceita até 256 KB
 

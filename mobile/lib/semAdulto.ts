@@ -9,8 +9,9 @@ async function categoriasAdultas(l: Lista, tipo: Tipo): Promise<Set<string>> {
 }
 
 /** filtra uma lista de itens; `listaDe` diz de qual lista veio cada um (para achar a categoria) */
-export async function semAdulto<T>(arr: T[], listas: Lista[], pegar: (x: T) => { item: Item; titulo?: string; lista?: number }): Promise<T[]> {
-  if (!arr.length || !(await esconderAdulto())) return arr;
+/** sempre = filtra mesmo com "Ocultar categorias adultas" desligado (o "Continuar assistindo" nunca mostra adulto) */
+export async function semAdulto<T>(arr: T[], listas: Lista[], pegar: (x: T) => { item: Item; titulo?: string; lista?: number }, sempre = false): Promise<T[]> {
+  if (!arr.length || (!sempre && !(await esconderAdulto()))) return arr;
   const cache = new Map<string, Promise<Set<string>>>();
   const cats = (lid: number, tipo: Tipo) => {
     const k = `${lid}_${tipo}`;

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Network from 'expo-network';
 import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -60,7 +60,7 @@ export default function Inicio() {
     status('home', null);
     setTxt(frase());
     if (!lista) return;
-    migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }))).then(setRec); posicoesG().then(setPosG); });
+    migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)).then(setRec); posicoesG().then(setPosG); });
     posicoes(lista.id).then(setPos);
     migrarMarcas(listas).then(() => depois(lista.id)).then((d) => marcasDaLista(lista, 'g_depois', d, ['vod', 'series'], (it) => semAdulto(it, listas, (x) => ({ item: x, lista: lista.id })).then(setDep)));
     conta(lista).then((c) => { setCt(c); setCtErro(false); }).catch(() => { setCt(null); setCtErro(true); });
@@ -68,7 +68,7 @@ export default function Inicio() {
   }, [lista, listas]));
 
   const remover = (r: RecenteG) => {
-    const ir = async () => { if (lista) await removerRecente(lista.id, r); setRec(await semAdulto(await removerRecenteG(r.base), listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }))); };
+    const ir = async () => { if (lista) await removerRecente(lista.id, r); setRec(await semAdulto(await removerRecenteG(r.base), listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)); };
     if (Platform.OS === 'web') return ir();
     Alert.alert('Tirar do "Continuar assistindo"?', r.titulo, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Tirar', style: 'destructive', onPress: ir }]);
   };
@@ -90,6 +90,11 @@ export default function Inicio() {
   const gap = 14;
   const wRec = Math.floor((area - gap * 4) / 5);
   const [rolou, setRolou] = useState(false);
+  const [sobre, setSobre] = useState(''); // card do Continuar com o mouse/foco em cima (mostra o ×)
+  // passar do card para o × conta como "saiu do card": espera um instante antes de esconder
+  const tX = useRef<any>(null);
+  const mostrarX = (b: string) => { clearTimeout(tX.current); setSobre(b); };
+  const esconderX = (b: string) => { clearTimeout(tX.current); tX.current = setTimeout(() => setSobre((x) => (x === b ? '' : x)), 180); };
 
   const abrir = (r: RecenteG) => {
     const a = !daqui(r) ? achados[r.base] : undefined;
@@ -150,11 +155,19 @@ export default function Inicio() {
               const p = progresso(r);
               const tag = r.item.tipo === 'live' ? 'AO VIVO' : r.item.tipo === 'vod' ? 'Filme' : `T${r.temporada} · E${r.episodio}`;
               return (
-                <Pressable onPress={() => abrir(r)} onLongPress={() => remover(r)} delayLongPress={450} style={{ width: wRec }}>
+                <Pressable onPress={() => abrir(r)} onLongPress={() => remover(r)} delayLongPress={450} style={{ width: wRec }}
+                  onHoverIn={() => mostrarX(r.base)} onHoverOut={() => esconderX(r.base)}
+                  onFocus={() => mostrarX(r.base)} onBlur={() => esconderX(r.base)}>
                   <View style={[s.thumb, { height: Math.round(wRec * 0.52) }]}>
                     {r.item.img ? <Image source={r.item.img} style={StyleSheet.absoluteFill} contentFit={r.item.tipo === 'live' ? 'contain' : 'cover'} /> : null}
                     <View style={[s.tag, r.item.tipo === 'live' && { backgroundColor: COR.aoVivo }]}><Text style={s.tagTxt}>{tag}</Text></View>
                     {p && p.dur ? <View style={s.trilho}><View style={[s.barra, { width: `${(p.pos / p.dur) * 100}%` }]} /></View> : null}
+                    {/* PC: tirar do "Continuar assistindo" (no celular é o toque longo) */}
+                    {Platform.OS === 'web' && sobre === r.base ? (
+                      <Pressable onPress={() => remover(r)} onHoverIn={() => mostrarX(r.base)} onHoverOut={() => esconderX(r.base)} style={s.tirar} accessibilityLabel="Tirar do Continuar assistindo" {...({ dataSet: { semTeclado: '1' } } as any)}>
+                        <Ionicons name="close" size={16} color="#FFF" />
+                      </Pressable>
+                    ) : null}
                   </View>
                   <Text style={s.recTit} numberOfLines={1}>{r.titulo}</Text>
                   <Text style={s.recSub} numberOfLines={1}>{r.item.tipo === 'live' ? 'Canal ao vivo' : p && p.dur ? restam(p.pos, p.dur) : r.item.tipo === 'series' ? 'Próximo episódio' : 'Assistir de novo'}</Text>
@@ -268,6 +281,7 @@ const s = StyleSheet.create({
   avisoBtn: { height: 26, borderRadius: 9, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   avisoBtnTxt: { fontFamily: FONTE.titulo, fontSize: 11, color: '#FFF' },
   tela: { flex: 1, backgroundColor: COR.fundo },
+  tirar: { position: 'absolute', top: 6, right: 6, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(8,9,13,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
   brilho: { position: 'absolute', right: -380, top: -520, width: 1000, height: 1000, opacity: 0.55 },
   topo: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 14 },
   ola: { fontFamily: FONTE.titulo, fontSize: 20, color: COR.texto },

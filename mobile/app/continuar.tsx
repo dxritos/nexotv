@@ -15,7 +15,7 @@ export default function Continuar() {
   useEffect(() => {
     if (!pronto) return;
     (async () => {
-      const rec = await semAdulto(await recentesG(), listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }));
+      const rec = await semAdulto(await recentesG(), listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true);
       const r = rec.find((x) => x.origem === lista?.id) || rec[0];
       if (!r || !lista) return router.replace('/(tabs)');
       if (r.origem !== lista.id) {

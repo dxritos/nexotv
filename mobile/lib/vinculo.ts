@@ -37,7 +37,7 @@ function juntarMarcas(a: any[], b: any[], chave: (x: any) => string) {
 export async function juntarHistorico(dados: any, listas: Lista[]): Promise<boolean> {
   if (!dados || dados.app !== 'android') return false;
   const g = dados.global || {};
-  const chaves = ['g_recentes', 'g_pos', 'g_vistos', 'g_favs', 'g_depois'];
+  const chaves = ['g_recentes', 'g_pos', 'g_vistos', 'g_favs', 'g_depois', 'g_removidos'];
   const aqui = Object.fromEntries(await AsyncStorage.multiGet(chaves));
   const pares: [string, string][] = [];
 
@@ -52,7 +52,11 @@ export async function juntarHistorico(dados: any, listas: Lista[]): Promise<bool
   };
   const rM = ler<any[]>(aqui.g_recentes, []), rD = ler<any[]>(g.g_recentes, []).map(mapear);
   const emM = new Map(rM.map((r) => [r.base, r.em || 0])), emD = new Map(rD.map((r) => [r.base, r.em || 0]));
-  pares.push(['g_recentes', JSON.stringify(juntarRecentes(rM, rD, (r) => r.base || r.url || '', 40))]);
+  // tirados do "Continuar assistindo" em qualquer um dos dois: some dos dois (até ser visto de novo depois disso)
+  const tirados: Record<string, number> = { ...ler<Record<string, number>>(aqui.g_removidos, {}) };
+  for (const [b, t] of Object.entries(ler<Record<string, number>>(g.g_removidos, {}))) if (!tirados[b] || t > tirados[b]) tirados[b] = t;
+  pares.push(['g_removidos', JSON.stringify(tirados)]);
+  pares.push(['g_recentes', JSON.stringify(juntarRecentes(rM, rD, (r) => r.base || r.url || '', 40).filter((r) => !(tirados[r.base] >= (r.em || 0))))]);
   const vD = ler<Record<string, 1>>(g.g_vistos, {});
   pares.push(['g_pos', JSON.stringify(juntarPos(ler(aqui.g_pos, {}), ler(g.g_pos, {}), (k) => emM.get(baseDe(k)) || 0, (k) => emD.get(baseDe(k)) || 0, vD))]);
   pares.push(['g_vistos', JSON.stringify(uniao(ler(aqui.g_vistos, {}), vD))]);
