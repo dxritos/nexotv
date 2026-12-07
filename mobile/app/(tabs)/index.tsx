@@ -85,15 +85,11 @@ export default function Inicio() {
   const corExp = dias == null ? COR.texto2 : dias <= 2 ? '#FF6B6B' : dias <= 7 ? COR.amarelo : COR.texto2;
   const fundoExp = dias == null ? COR.superficie : dias <= 2 ? 'rgba(255,77,109,0.14)' : dias <= 7 ? 'rgba(255,197,51,0.12)' : COR.superficie;
 
-  // grade: o card de TV ao vivo um pouco mais largo; fileira de baixo com 5 cartões
+  // fileira do "Continuar assistindo" com 5 cartões (os atalhos TV/Filmes/Séries ficam só no menu lateral)
   const area = width - ins.left - ins.right - 68 - 40;
   const gap = 14;
-  const wLive = Math.round((area - gap * 2) * 0.36);
-  const wOutro = Math.floor((area - gap * 2 - wLive) / 2);
   const wRec = Math.floor((area - gap * 4) / 5);
-  // altura acompanha a largura: em tela larga (PC/tablet) a arte não fica cortada numa faixa fina
   const [rolou, setRolou] = useState(false);
-  const hCard = Math.round(Math.max(112, Math.min(220, wOutro / 2.3)));
 
   const abrir = (r: RecenteG) => {
     const a = !daqui(r) ? achados[r.base] : undefined;
@@ -144,11 +140,6 @@ export default function Inicio() {
 
       <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} scrollEventThrottle={64} onScroll={(e) => { const r = e.nativeEvent.contentOffset.y > 4; if (r !== rolou) setRolou(r); }}>
-      <View style={[s.cards, { gap, height: hCard }]}>
-        <CardSecao img={require('../../assets/wcard_live.png')} titulo="TV ao vivo" sub={tot.live == null ? 'Ver canais' : `${n(tot.live)} canais`} h={hCard} w={wLive} grande onPress={() => router.push('/(tabs)/aovivo')} />
-        <CardSecao img={require('../../assets/wcard_vod.png')} titulo="Filmes" sub={tot.vod == null ? 'Ver categorias' : `${n(tot.vod)} títulos`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/filmes')} />
-        <CardSecao img={require('../../assets/wcard_series.png')} titulo="Séries" sub={tot.series == null ? 'Ver categorias' : `${n(tot.series)} séries`} h={hCard} w={wOutro} onPress={() => router.push('/(tabs)/series')} />
-      </View>
 
       {continuar.length ? (
         <>
@@ -211,7 +202,7 @@ export default function Inicio() {
         <View style={s.dica}><Ionicons name="wifi" size={14} color={COR.mudo} /><Text style={s.dicaTxt}>Conecte no Wi-Fi para ver sugestões (lançamentos e mais bem avaliados).</Text></View>
       ) : null}
       </ScrollView>
-      {/* esmaece o topo só depois de rolar: parado, a faixa escura cortava o brilho roxo e o topo dos cards */}
+      {/* esmaece o topo só depois de rolar: parado, a faixa escura cortava o brilho roxo */}
       {rolou ? <LinearGradient pointerEvents="none" colors={['rgba(8,9,13,0.95)', 'rgba(8,9,13,0)']} style={s.esmaece} /> : null}
       </View>
 
@@ -254,20 +245,6 @@ function Campo({ k, v, cor }: { k: string; v: string; cor?: string }) {
   return <View style={{ width: '50%', marginTop: 10 }}><Text style={s.campoK}>{k}</Text><Text style={[s.campoV, cor ? { color: cor } : null]} numberOfLines={1}>{v}</Text></View>;
 }
 
-function CardSecao({ img, titulo, sub, w, h, grande, onPress }: { img: any; titulo: string; sub: string; w: number; h: number; grande?: boolean; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.card, { width: w, height: h }, pressed && { transform: [{ scale: 0.98 }] }]}>
-      {/* arte deitada (tools/gen_card_largo.py): o desenho fica à direita; em card mais estreito corta o fundo da esquerda */}
-      <Image source={img} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="right" />
-      <LinearGradient colors={['transparent', 'rgba(8,9,13,0.88)']} locations={[0.4, 1]} style={StyleSheet.absoluteFill} />
-      <View style={{ position: 'absolute', left: 16, bottom: 12 }}>
-        <Text style={[s.cardTit, grande && { fontSize: 17 }]}>{titulo}</Text>
-        <Text style={s.cardSub}>{sub}</Text>
-      </View>
-    </Pressable>
-  );
-}
-
 function Fileira({ titulo, itens, onPress }: { titulo: string; itens: Item[]; onPress: (it: Item) => void }) {
   return (
     <>
@@ -299,10 +276,6 @@ const s = StyleSheet.create({
   pilulaTxt: { fontFamily: FONTE.texto, fontSize: 12.5, color: COR.mudo },
   hora: { fontFamily: FONTE.titulo, fontSize: 14, color: COR.texto },
   info: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  cards: { flexDirection: 'row', paddingHorizontal: 20, marginTop: 16, height: 112 },
-  card: { height: 112, borderRadius: 18, overflow: 'hidden', backgroundColor: COR.superficie },
-  cardTit: { fontFamily: FONTE.titulo, fontSize: 16, color: '#FFF' },
-  cardSub: { fontFamily: FONTE.texto, fontSize: 11, color: COR.texto2 },
   secao: { fontFamily: FONTE.titulo, fontSize: 13.5, color: COR.texto, paddingHorizontal: 20, marginTop: 16, marginBottom: 8 },
   thumb: { borderRadius: 12, overflow: 'hidden', backgroundColor: COR.superficie2 },
   tag: { position: 'absolute', top: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 7, paddingHorizontal: 8, paddingVertical: 2 },
