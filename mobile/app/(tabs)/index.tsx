@@ -1,5 +1,6 @@
 // Início (deitado): saudação + frase que muda, busca, data/hora e o (i) da lista;
 // cards com as artes da TV e "Continuar assistindo".
+import ListaH from '@/components/ListaH';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -152,7 +153,7 @@ export default function Inicio() {
       {continuar.length ? (
         <>
           <Text style={s.secao}>Continuar assistindo</Text>
-          <FlatList horizontal showsHorizontalScrollIndicator={false} data={continuar} keyExtractor={(r) => r.base}
+          <ListaH data={continuar} keyExtractor={(r) => r.base}
             contentContainerStyle={{ gap, paddingHorizontal: 20 }}
             renderItem={({ item: r }) => {
               const p = progresso(r);
@@ -175,7 +176,7 @@ export default function Inicio() {
       {indisponiveis.length ? (
         <>
           <Text style={s.secao}>Indisponíveis nesta lista <Text style={s.secaoSub}>· seu progresso continua salvo</Text></Text>
-          <FlatList horizontal showsHorizontalScrollIndicator={false} data={indisponiveis} keyExtractor={(r) => 'x' + r.base}
+          <ListaH data={indisponiveis} keyExtractor={(r) => 'x' + r.base}
             contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }}
             renderItem={({ item: r }) => {
               const existe = listas.some((l) => l.id === r.origem);
@@ -271,7 +272,7 @@ function Fileira({ titulo, itens, onPress }: { titulo: string; itens: Item[]; on
   return (
     <>
       <Text style={s.secao} numberOfLines={1}>{titulo}</Text>
-      <FlatList horizontal showsHorizontalScrollIndicator={false} data={itens} keyExtractor={(x) => x.tipo + x.id}
+      <ListaH data={itens} keyExtractor={(x) => x.tipo + x.id}
         contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }} initialNumToRender={8}
         renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} />} />
     </>

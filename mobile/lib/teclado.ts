@@ -22,6 +22,7 @@ function candidatos(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>(FOCAVEIS)).filter((el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return false; // telas de trás da pilha ficam com tamanho 0
+    if (el.closest('[data-sem-teclado]')) return false; // setas de rolar fileira (só mouse)
     const st = getComputedStyle(el);
     return st.visibility !== 'hidden' && st.pointerEvents !== 'none';
   });
@@ -32,7 +33,7 @@ function focar(el: HTMLElement | null | undefined) {
   // item sem canto arredondado (linha de lista): a borda de foco ganha canto, como o resto do app
   if (getComputedStyle(el).borderTopLeftRadius === '0px') el.style.borderRadius = '10px';
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // sem animação: a próxima seta mede a posição certa
 }
 
 /** 1º toque nas setas: o primeiro item do conteúdo (fora do menu lateral), de cima para baixo */
@@ -46,23 +47,36 @@ function primeiro(lista: HTMLElement[]) {
 function proximo(atual: HTMLElement, dir: Dir, lista: HTMLElement[]) {
   const a = atual.getBoundingClientRect();
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
-  let melhor: HTMLElement | null = null, nota = Infinity;
+  const horiz = dir === 'esquerda' || dir === 'direita';
+  type C = { el: HTMLElement; frente: number; desvio: number };
+  const cands: C[] = [];
   for (const el of lista) {
     if (el === atual || el.contains(atual) || atual.contains(el)) continue;
     const b = el.getBoundingClientRect();
     const bx = b.left + b.width / 2, by = b.top + b.height / 2;
-    // distância na direção pedida + desvio para o lado (pesa mais: prefere a mesma linha/coluna)
-    const gapX = Math.max(0, b.left - a.right, a.left - b.right);
-    const gapY = Math.max(0, b.top - a.bottom, a.top - b.bottom);
-    let frente: number, lado: number;
-    if (dir === 'direita') { if (bx <= ax + 1) continue; frente = Math.max(0, b.left - a.right); lado = gapY; }
-    else if (dir === 'esquerda') { if (bx >= ax - 1) continue; frente = Math.max(0, a.left - b.right); lado = gapY; }
-    else if (dir === 'baixo') { if (by <= ay + 1) continue; frente = Math.max(0, b.top - a.bottom); lado = gapX; }
-    else { if (by >= ay - 1) continue; frente = Math.max(0, a.top - b.bottom); lado = gapX; }
-    const n = frente + lado * 3 + Math.abs(dir === 'cima' || dir === 'baixo' ? bx - ax : by - ay) * 0.05;
-    if (n < nota) { nota = n; melhor = el; }
+    if (horiz) {
+      // esquerda/direita: só na mesma fileira (precisa cruzar a altura do item atual); no fim da fileira, para
+      const cruza = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) * 0.3;
+      if (!cruza) continue;
+      if (dir === 'direita' ? bx <= ax + 1 : bx >= ax - 1) continue;
+      cands.push({ el, frente: dir === 'direita' ? Math.max(0, b.left - a.right) : Math.max(0, a.left - b.right), desvio: Math.abs(by - ay) });
+    } else {
+      // cima/baixo: só o que está de fato acima/abaixo (o menu lateral, ao lado, não conta)
+      const folga = Math.min(a.height, b.height) * 0.3;
+      if (dir === 'baixo' ? b.top < a.bottom - folga : b.bottom > a.top + folga) continue;
+      cands.push({ el, frente: dir === 'baixo' ? Math.max(0, b.top - a.bottom) : Math.max(0, a.top - b.bottom), desvio: Math.abs(bx - ax) });
+    }
   }
-  return melhor;
+  if (!cands.length) return null;
+  if (horiz) return cands.sort((x, y) => x.frente - y.frente || x.desvio - y.desvio)[0].el;
+  // cima/baixo: primeiro o que está na mesma coluna (cruza a largura do atual); dele, a fileira mais próxima
+  // e o mais alinhado. Sem ninguém na coluna: o mais perto contando o desvio para o lado.
+  const naColuna = cands.filter((c) => { const b = c.el.getBoundingClientRect(); return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4; });
+  if (naColuna.length) {
+    const perto = Math.min(...naColuna.map((c) => c.frente));
+    return naColuna.filter((c) => c.frente <= perto + 24).sort((x, y) => x.desvio - y.desvio)[0].el;
+  }
+  return cands.sort((x, y) => x.frente + x.desvio * 0.6 - (y.frente + y.desvio * 0.6))[0].el;
 }
 
 /** os botões do app (Pressable) respondem ao toque, não ao click(): simula apertar e soltar no centro */

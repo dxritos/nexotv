@@ -1,4 +1,5 @@
 // Busca geral: filmes, séries e canais de uma vez, com abas para filtrar.
+import ListaH from '@/components/ListaH';
 import { esconderAdulto } from '@/lib/pin';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -58,7 +59,7 @@ export default function Busca() {
   const linha = (titulo: string, dados: Item[]) => dados.length ? (
     <View style={{ marginTop: 14 }}>
       <Text style={s.secao}>{titulo} <Text style={s.cont}>{dados.length}</Text></Text>
-      <FlatList horizontal showsHorizontalScrollIndicator={false} data={dados} keyExtractor={(x) => x.tipo + x.id} contentContainerStyle={{ gap: 10 }}
+      <ListaH data={dados} keyExtractor={(x) => x.tipo + x.id} contentContainerStyle={{ gap: 10 }}
         renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={largura} onPress={() => abrir(item)} />} />
     </View>
   ) : null;
