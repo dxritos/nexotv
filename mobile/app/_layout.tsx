@@ -11,6 +11,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AvisoAtualizacao from '@/components/AvisoAtualizacao';
 import { ligarPC } from '@/lib/teclado';
+import { ehPC } from '@/lib/pc';
 import { capturarErros, conferirFechamento, enviarErro, resumoErro } from '@/lib/rastro';
 import { SITE } from '@/lib/site';
 import MiniPlayer from '@/components/MiniPlayer';
@@ -20,6 +21,7 @@ import { iniciarDownloads } from '@/lib/downloads';
 import { prepararNotificacoes } from '@/lib/lembretes';
 import { registrarNovidades } from '@/lib/novidades';
 import { ligarBackupAutomatico } from '@/lib/nuvem';
+import { ligarSincronia } from '@/lib/vinculo';
 import { ligarTestador } from '@/lib/testador';
 import * as QuickActions from 'expo-quick-actions';
 import * as Updates from 'expo-updates';
@@ -79,11 +81,13 @@ export default function Raiz() {
       };
       window.addEventListener('keydown', esc);
       const desligar = ligarPC(); // visual de app + setas/Enter em todas as telas
+      if (ehPC) { ligarBackupAutomatico(); ligarSincronia(); } // o PC também guarda backup no site e acompanha o celular vinculado
       return () => { window.removeEventListener('keydown', esc); desligar(); };
     }
     prepararNotificacoes();
     registrarNovidades();
     ligarBackupAutomatico();
+    ligarSincronia(); // histórico junto com o computador vinculado
     ligarTestador();
     // tocou no lembrete: abre o canal no Ao vivo
     const abrir = (r: Notifications.NotificationResponse | null, quente = false) => {

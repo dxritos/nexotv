@@ -8,6 +8,7 @@ import * as Network from 'expo-network';
 import { useEffect, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import type { Faixa } from './fila';
+import { pc } from './pc';
 
 export type Estado = 'fila' | 'baixando' | 'pausado' | 'pronto' | 'erro';
 export type Download = Faixa & {
@@ -25,10 +26,49 @@ export type Download = Faixa & {
 const CHAVE = 'downloads';
 const CHAVE_WIFI = 'downloads_wifi';
 const MAX_TENTATIVAS = 3;
-const suportado = Platform.OS === 'android' || Platform.OS === 'ios';
-// biblioteca nativa só existe no app instalado (no navegador a tela funciona como prévia)
-const BD: typeof import('@kesha-antonov/react-native-background-downloader') | null = suportado ? require('@kesha-antonov/react-native-background-downloader') : null;
-type Tarefa = ReturnType<NonNullable<typeof BD>['createDownloadTask']>;
+const nativo = Platform.OS === 'android' || Platform.OS === 'ios';
+const noPC = !!pc?.dlIniciar; // app de Windows 1.3+: o Electron baixa (desktop/baixar.js)
+const suportado = nativo || noPC;
+type Tarefa = { state: string; begin: (f: (e: { expectedBytes: number }) => void) => Tarefa; progress: (f: (e: { bytesDownloaded: number; bytesTotal: number }) => void) => Tarefa; done: (f: (e: { bytesDownloaded: number }) => void) => Tarefa; error: (f: (e: { error: string }) => void) => Tarefa; start: () => void; pause: () => Promise<void>; resume: () => Promise<void>; stop: () => Promise<void> };
+type Baixador = {
+  setConfig: (c: any) => void; directories: { documents: string }; completeHandler: (id: string) => void;
+  getExistingDownloadTasks: () => Promise<(Tarefa & { id: string; bytesDownloaded: number; bytesTotal: number })[]>;
+  createDownloadTask: (o: { id: string; url: string; destination: string; [k: string]: any }) => Tarefa;
+};
+
+// PC: mesma interface da biblioteca do celular, por cima da ponte do Electron
+function baixadorPC(): Baixador {
+  const cbs = new Map<string, any>();
+  pc!.aoEventoDownload!((ev) => {
+    const c = cbs.get(ev.id); if (!c) return;
+    if (ev.tipo === 'begin') c.begin?.({ expectedBytes: ev.total || 0 });
+    else if (ev.tipo === 'progress') c.progress?.({ bytesDownloaded: ev.bytes || 0, bytesTotal: ev.total || 0 });
+    else if (ev.tipo === 'done') { c.t.state = 'DONE'; c.done?.({ bytesDownloaded: ev.bytes || 0 }); }
+    else { c.t.state = 'FAILED'; c.error?.({ error: ev.erro || '' }); }
+  });
+  const b: Baixador = {
+    setConfig: () => {}, completeHandler: (id) => { cbs.delete(id); }, directories: { documents: '' },
+    getExistingDownloadTasks: async () => [],
+    createDownloadTask: ({ id, url, destination }) => {
+      const c: any = {};
+      const t: Tarefa = {
+        state: 'PENDING',
+        begin: (f) => { c.begin = f; return t; }, progress: (f) => { c.progress = f; return t; },
+        done: (f) => { c.done = f; return t; }, error: (f) => { c.error = f; return t; },
+        start: () => { t.state = 'DOWNLOADING'; pc!.dlIniciar!({ id, url, destino: destination }).then((ok) => { if (!ok) c.error?.({ error: 'inválido' }); }); },
+        pause: async () => { t.state = 'PAUSED'; await pc!.dlPausar!(id); },
+        resume: async () => { t.state = 'DOWNLOADING'; await pc!.dlIniciar!({ id, url, destino: destination }); }, // continua do .parte
+        stop: async () => { t.state = 'STOPPED'; await pc!.dlCancelar!(id, destination); },
+      };
+      c.t = t; cbs.set(id, c);
+      return t;
+    },
+  };
+  pc!.dlPasta!().then((p) => { b.directories.documents = p; }).catch(() => {});
+  return b;
+}
+// biblioteca nativa só existe no app instalado; no PC, a ponte do Electron; no navegador a tela é só prévia
+const BD: Baixador | null = nativo ? (require('@kesha-antonov/react-native-background-downloader') as Baixador) : noPC ? baixadorPC() : null;
 
 let itens: Download[] = [];
 let carregado = false;
@@ -53,7 +93,7 @@ const extDe = (f: Faixa) => {
 };
 const mudar = (id: string, m: Partial<Download>) => { itens = itens.map((d) => (d.id === id ? { ...d, ...m } : d)); };
 const achar = (id: string) => itens.find((d) => d.id === id);
-const apagarArquivo = (d?: Download) => d && FS.deleteAsync('file://' + d.arquivo, { idempotent: true }).catch(() => {});
+const apagarArquivo = (d?: Download) => d && (noPC ? pc!.dlCancelar!(d.id, d.arquivo).catch(() => {}) : FS.deleteAsync('file://' + d.arquivo, { idempotent: true }).catch(() => {}));
 
 function configurar() {
   BD?.setConfig({
@@ -116,7 +156,16 @@ async function iniciar() {
     itens = JSON.parse((await AsyncStorage.getItem(CHAVE)) || '[]');
     soWifi = JSON.parse((await AsyncStorage.getItem(CHAVE_WIFI)) || 'false');
   } catch { itens = []; }
-  if (!BD) { avisar(); return; } // navegador (prévia): só mostra a lista
+  if (!BD) {
+    // PC com o app antigo (sem downloads): avisa em vez de ficar "Na fila" para sempre
+    if (pc) itens = itens.map((d) => (d.estado === 'pronto' ? d : { ...d, estado: 'erro' as Estado, erro: 'Instale a versão nova do app de PC (1.3) para baixar.' }));
+    avisar(); return;
+  }
+  if (noPC) {
+    BD.directories.documents = await pc!.dlPasta!().catch(() => '');
+    // o que estava baixando quando o app fechou continua do ponto onde parou
+    itens = itens.map((d) => (d.estado === 'baixando' ? { ...d, estado: 'fila' as Estado } : d));
+  }
   configurar();
   // reencontra o que o Android continuou baixando enquanto o app estava fechado
   try {
@@ -132,12 +181,13 @@ async function iniciar() {
   // o que estava "baixando" mas o Android perdeu volta pra fila
   itens = itens.map((d) => (d.estado === 'baixando' && !tarefas.has(d.id) ? { ...d, estado: 'fila' as Estado } : d));
   avisar(); salvar();
-  Network.addNetworkStateListener(() => { verificarWifi(); processar(); });
+  try { if (!noPC) Network.addNetworkStateListener(() => { verificarWifi(); processar(); }); } catch { /* sem aviso de rede */ }
   verificarWifi();
   processar();
 }
 
 async function verificarWifi() {
+  if (noPC) { semWifi = false; avisar(); return; } // computador: cabo/Wi-Fi, sem plano de dados
   try {
     const n = await Network.getNetworkStateAsync();
     semWifi = soWifi && !(n.type === Network.NetworkStateType.WIFI || n.type === Network.NetworkStateType.ETHERNET);
@@ -261,9 +311,13 @@ export async function definirSoWifi(v: boolean) {
 /** arquivo local de uma URL já baixada (o player toca daqui, sem internet) */
 export function arquivoDe(url: string) {
   const d = itens.find((x) => x.url === url && x.estado === 'pronto');
-  return d ? 'file://' + d.arquivo : undefined;
+  if (!d) return undefined;
+  // PC: servido pelo próprio app (protocolo app://), que dá conta de avançar/voltar no vídeo
+  if (noPC) return `app://nexo/_baixados/${encodeURIComponent(d.arquivo.split(/[\\/]/).pop() || '')}`;
+  return 'file://' + d.arquivo;
 }
 export async function espaco() {
+  if (noPC) return pc!.dlEspaco!().catch(() => ({ livre: 0, total: 0 }));
   if (!suportado) return { livre: 0, total: 0 };
   const [livre, total] = await Promise.all([FS.getFreeDiskStorageAsync().catch(() => 0), FS.getTotalDiskCapacityAsync().catch(() => 0)]);
   return { livre, total };

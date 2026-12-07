@@ -24,6 +24,14 @@ sub OnParams()
     m.ui = m.top.params.userInfo
     if type(m.ui) <> "roAssociativeArray" then m.ui = {}
     m.listName = S(m.top.params.name)
+    ' conteúdo adulto bloqueado pelo painel: o "Controle parental" (PIN / ocultar) some do menu
+    if PanelAdult()
+        pgs = []
+        for each pg in m.pages
+            if pg.id <> "parental" then pgs.Push(pg)
+        end for
+        m.pages = pgs
+    end if
     root = CreateObject("roSGNode", "ContentNode")
     root.releaseDate = "menu"
     for each pg in m.pages

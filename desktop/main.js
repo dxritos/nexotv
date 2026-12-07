@@ -6,7 +6,9 @@ const fs = require('fs');
 const netNode = require('net');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
+const { Readable } = require('stream');
 const atualizar = require('./atualizar');
+const downloads = require('./baixar');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -88,16 +90,37 @@ app.whenReady().then(() => {
   protocol.handle('app', (req) => {
     const WEB = atualizar.pasta(); // telas embutidas ou a última atualização baixada do site
     const p = decodeURIComponent(new URL(req.url).pathname);
+    // vídeos baixados (Vídeos\NexoTV): o player toca daqui, sem internet
+    if (p.startsWith('/_baixados/')) {
+      const f = downloads.dentro(path.join(downloads.pasta(), path.basename(p)));
+      if (!f || !fs.existsSync(f)) return new Response('', { status: 404 });
+      return servirVideo(f, req.headers.get('range'));
+    }
     let f = path.normalize(path.join(WEB, p));
     if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, 'index.html');
     return net.fetch(pathToFileURL(f).toString());
   });
   criarJanela();
+  downloads.ligarDownloads(() => win);
   // procura telas novas no site 10 s depois de abrir e a cada 4 h
   setTimeout(() => atualizar.verificar(avisar), 10000);
   setInterval(() => atualizar.verificar(avisar), 4 * 3600e3);
 });
 app.on('window-all-closed', () => app.quit());
+
+// arquivo de vídeo com suporte a pedaços (Range): sem isso o player não consegue avançar/voltar
+function servirVideo(f, range) {
+  const tam = fs.statSync(f).size;
+  const tipo = { mp4: 'video/mp4', m4v: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', ts: 'video/mp2t', mov: 'video/quicktime', avi: 'video/x-msvideo' }[path.extname(f).slice(1).toLowerCase()] || 'application/octet-stream';
+  const m = /bytes=(\d*)-(\d*)/.exec(range || '');
+  if (!m) return new Response(Readable.toWeb(fs.createReadStream(f)), { status: 200, headers: { 'content-type': tipo, 'content-length': String(tam), 'accept-ranges': 'bytes' } });
+  let ini = m[1] ? Number(m[1]) : Math.max(0, tam - Number(m[2] || 0));
+  let fim = m[1] && m[2] ? Math.min(Number(m[2]), tam - 1) : tam - 1;
+  if (ini >= tam || ini > fim) return new Response('', { status: 416, headers: { 'content-range': `bytes */${tam}` } });
+  return new Response(Readable.toWeb(fs.createReadStream(f, { start: ini, end: fim })), {
+    status: 206, headers: { 'content-type': tipo, 'content-length': String(fim - ini + 1), 'content-range': `bytes ${ini}-${fim}/${tam}`, 'accept-ranges': 'bytes' },
+  });
+}
 
 // ---------- ponte com as telas ----------
 ipcMain.handle('tela-cheia', (_e, ligar) => { if (win) win.setFullScreen(ligar == null ? !win.isFullScreen() : !!ligar); return win ? win.isFullScreen() : false; });

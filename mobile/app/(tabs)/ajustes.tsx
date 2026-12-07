@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { useEffect, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { gravarPrefs, lerPrefs, limparCatalogo, type Prefs } from '@/lib/armazem';
 import { esquecerCompletos } from '@/lib/xtream';
@@ -14,6 +14,7 @@ import { bloqueadoPeloPainel, bloquear, criarPin, pedirPin, removerPin, temPin }
 import { router } from 'expo-router';
 import { useApp } from '@/lib/contexto';
 import { SITE } from '@/lib/site';
+import { aoMudarVinculos, desvincular, sincronizar, vincular, vinculados, type Vinculado } from '@/lib/vinculo';
 import { definirSempreMpv, ehPC, MODOS_VIDEO, pc, sempreMpv } from '@/lib/pc';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
@@ -24,6 +25,19 @@ export default function Ajustes() {
   useEffect(() => { lerPrefs().then(setPrefs); }, []);
   const aviso = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2500); };
   const [mpvSempre, setMpvSempre] = useState(sempreMpv());
+  // aparelhos vinculados (celular ↔ computador): o histórico de um aparece no outro
+  const [vincs, setVincs] = useState<Vinculado[]>(vinculados());
+  const [formV, setFormV] = useState(false);
+  const [vMac, setVMac] = useState(''); const [vKey, setVKey] = useState('');
+  const [vOcupado, setVOcupado] = useState(false); const [vErro, setVErro] = useState('');
+  useEffect(() => { const t = aoMudarVinculos(setVincs); sincronizar(true).catch(() => {}); return t; }, []);
+  const fazerVinculo = async () => {
+    setVOcupado(true); setVErro('');
+    try { await vincular(vMac, vKey); setFormV(false); setVMac(''); setVKey(''); aviso('Aparelho vinculado. O histórico dos dois vai ficar junto.'); }
+    catch (e: any) { setVErro(e?.message || 'Não deu para vincular agora.'); }
+    setVOcupado(false);
+  };
+  const tirarVinculo = async (m: string) => { try { await desvincular(m); aviso('Vínculo desfeito.'); } catch { aviso('Sem conexão com o site.'); } };
   const [modoVid, setModoVid] = useState('');
   const [versaoPC, setVersaoPC] = useState('');
   useEffect(() => {
@@ -154,8 +168,6 @@ export default function Ajustes() {
                 <Ionicons name="open-outline" size={16} color={COR.texto2} /><Text style={[s.nome, { flex: 1, marginLeft: 8 }]}>Gerenciar listas no site</Text>
               </Pressable>
             </View>
-            {/* backup ainda não existe no PC (só no celular) */}
-            {pc ? null : <>
             <Text style={s.secao}>BACKUP NO SITE</Text>
             <View style={s.grupo}>
               <Pressable onPress={backupAgora} disabled={salvando} style={s.linha}>
@@ -167,10 +179,40 @@ export default function Ajustes() {
               </Pressable>
               <Pressable onPress={() => router.push({ pathname: '/ativar', params: { trazer: '1' } })} style={[s.linha, s.div]}>
                 <Ionicons name="phone-portrait-outline" size={16} color={COR.texto2} />
-                <View style={{ flex: 1 }}><Text style={s.nome}>Trazer de outro celular</Text><Text style={s.sub}>Use o ID e a senha do aparelho antigo</Text></View>
+                <View style={{ flex: 1 }}><Text style={s.nome}>{pc ? 'Trazer de outro aparelho' : 'Trazer de outro celular'}</Text><Text style={s.sub}>Use o ID e a senha do aparelho antigo</Text></View>
               </Pressable>
             </View>
-            </>}
+            <Text style={s.secao}>APARELHOS VINCULADOS</Text>
+            <View style={s.grupo}>
+              {vincs.map((v, i) => (
+                <View key={v.mac} style={[s.linha, i > 0 && s.div]}>
+                  <Ionicons name={v.kind === 'pc' ? 'desktop-outline' : v.kind === 'celular' ? 'phone-portrait-outline' : 'tv-outline'} size={16} color={COR.roxoClaro} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.nome}>{v.label || ({ celular: 'Celular', pc: 'Computador' } as Record<string, string>)[v.kind] || 'TV'}</Text>
+                    <Text style={s.sub}>{v.backupEm ? `Histórico de ${new Date(v.backupEm * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Ainda sem histórico enviado'}</Text>
+                  </View>
+                  <Pressable onPress={() => tirarVinculo(v.mac)} style={s.vBtn}><Text style={s.vBtnTxt}>Desvincular</Text></Pressable>
+                </View>
+              ))}
+              {formV ? (
+                <View style={[s.linha, vincs.length > 0 && s.div, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+                  <Text style={s.sub}>No outro aparelho, abra Ajustes e veja o ID e a senha dele.</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TextInput value={vMac} onChangeText={setVMac} placeholder="ID (02:AB:…)" placeholderTextColor={COR.mudo} autoCapitalize="characters" style={[s.vInput, { flex: 1.4 }]} />
+                    <TextInput value={vKey} onChangeText={setVKey} placeholder="Senha" placeholderTextColor={COR.mudo} keyboardType="number-pad" style={[s.vInput, { flex: 1 }]} />
+                    <Pressable onPress={fazerVinculo} disabled={vOcupado || !vMac || !vKey} style={[s.vBtn, { backgroundColor: COR.roxo, borderColor: COR.roxo, height: 38 }]}>
+                      {vOcupado ? <ActivityIndicator size="small" color="#FFF" /> : <Text style={[s.vBtnTxt, { color: '#FFF' }]}>Vincular</Text>}
+                    </Pressable>
+                  </View>
+                  {vErro ? <Text style={[s.sub, { color: '#FF6B6B' }]}>{vErro}</Text> : null}
+                </View>
+              ) : (
+                <Pressable onPress={() => setFormV(true)} style={[s.linha, vincs.length > 0 && s.div]}>
+                  <Ionicons name="link-outline" size={16} color={COR.texto2} />
+                  <View style={{ flex: 1 }}><Text style={s.nome}>{pc ? 'Vincular ao celular' : 'Vincular ao computador'}</Text><Text style={s.sub}>Continuar assistindo, onde parou e favoritos ficam iguais nos dois</Text></View>
+                </Pressable>
+              )}
+            </View>
             <Text style={s.secao}>SOBRE</Text>
             <View style={s.grupo}>
               <Pressable onPress={limparCache} style={s.linha}><Ionicons name="cloud-download-outline" size={16} color={COR.texto2} /><Text style={[s.nome, { flex: 1 }]}>Baixar o catálogo de novo</Text></Pressable>
@@ -220,6 +262,9 @@ const s = StyleSheet.create({
   sub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
   check: { width: 20, height: 20, borderRadius: 10, backgroundColor: COR.roxo, alignItems: 'center', justifyContent: 'center' },
   valorLinha: { flexDirection: 'row', alignItems: 'center' },
+  vBtn: { height: 30, paddingHorizontal: 12, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COR.borda, backgroundColor: COR.superficie2 },
+  vBtnTxt: { fontFamily: FONTE.titulo, fontSize: 11.5, color: COR.texto2 },
+  vInput: { minWidth: 0, flexBasis: 0, height: 38, borderRadius: 10, paddingHorizontal: 12, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: COR.borda, color: COR.texto, fontFamily: FONTE.titulo, fontSize: 13 },
   modo: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: COR.borda, backgroundColor: COR.superficie2 },
   modoOn: { backgroundColor: COR.roxo, borderColor: COR.roxo },
   modoTxt: { fontFamily: FONTE.titulo, fontSize: 11.5, color: COR.texto2 },

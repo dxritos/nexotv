@@ -24,6 +24,7 @@
       "main.js",
       "preload.js",
       "atualizar.js",
+      "baixar.js",
       "web/**",
       "build/icon.png"
     ],

@@ -8,6 +8,13 @@ type PontePC = {
   mpvDisponivel: () => Promise<boolean>;
   mpv: (o: { url: string; titulo?: string; inicio?: number; legenda?: string }) => Promise<{ ok: boolean; pos?: number; dur?: number; erro?: string }>;
   versao: () => Promise<string>;
+  dlPasta?: () => Promise<string>;
+  dlIniciar?: (o: { id: string; url: string; destino: string }) => Promise<boolean>;
+  dlPausar?: (id: string) => Promise<boolean>;
+  dlCancelar?: (id: string, destino: string) => Promise<boolean>;
+  dlExiste?: (destino: string) => Promise<boolean>;
+  dlEspaco?: () => Promise<{ livre: number; total: number }>;
+  aoEventoDownload?: (cb: (ev: { id: string; tipo: 'begin' | 'progress' | 'done' | 'error'; bytes?: number; total?: number; erro?: string }) => void) => () => void;
   gpu: () => Promise<{ decodificacao: string; composicao: string; placa: string }>;
   modoVideo?: () => Promise<string>;
   definirModoVideo?: (m: string) => Promise<boolean>;

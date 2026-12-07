@@ -1,6 +1,6 @@
 // POST /api/migrar — celular novo (mac/key) puxa tudo do celular antigo (oldMac/oldKey):
 // copia as listas, entrega o último backup (histórico, favoritos, preferências) e tira o aparelho antigo do painel.
-// Se o antigo for uma TV, só copia as listas e o backup (a TV continua cadastrada).
+// Se o antigo for uma TV, ou se o novo for o computador, só copia as listas e o backup (o antigo continua cadastrado).
 import { db, json, fail, readJson, now, deviceAuth, saveBackup, BACKUP_MAX } from '../../src/lib.js';
 
 const listSig = (l) => (l.type === 'xtream' ? `x|${String(l.dns).toLowerCase()}|${String(l.username ?? l.user).toLowerCase()}` : `m|${String(l.url).toLowerCase()}`);
@@ -34,17 +34,20 @@ export async function onRequestPost({ request, env }) {
   // o novo herda o nome que o antigo tinha no painel
   const meta = await d.prepare('SELECT label, kind FROM device_meta WHERE mac = ?').bind(velho.mac).first();
   const eraCelular = meta?.kind === 'celular';
-  if (meta?.label && eraCelular) {
+  if (meta?.label && eraCelular && !body.manter) {
     await d.prepare(`INSERT INTO device_meta (mac, label, kind) VALUES (?, ?, 'celular') ON CONFLICT(mac) DO UPDATE SET label = excluded.label`).bind(novo.mac, meta.label).run();
   }
   // o bloqueio de conteúdo adulto vai junto para o celular novo
   const flag = await d.prepare('SELECT adult_block FROM device_flags WHERE mac = ?').bind(velho.mac).first();
   if (flag?.adult_block) await d.prepare('INSERT INTO device_flags (mac, adult_block) VALUES (?, 1) ON CONFLICT(mac) DO UPDATE SET adult_block = 1').bind(novo.mac).run();
-  if (eraCelular) {
+  // só é "troca de celular" (e o antigo sai do painel) quando o novo também é celular; o PC só copia
+  const novoKind = (await d.prepare('SELECT kind FROM device_meta WHERE mac = ?').bind(novo.mac).first())?.kind || 'celular';
+  const trocaDeCelular = eraCelular && novoKind === 'celular' && !body.manter;
+  if (trocaDeCelular) {
     await d.batch(['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'device_status', 'devices']
       .map((t) => d.prepare(`DELETE FROM ${t} WHERE mac = ?`).bind(velho.mac)));
   }
-  return json({ ok: true, copiadas, removido: eraCelular, backup: b ? JSON.parse(b.data) : null });
+  return json({ ok: true, copiadas, removido: trocaDeCelular, backup: b ? JSON.parse(b.data) : null });
 }
 
 // GET /api/migrar?mac=&key= — data do último backup deste aparelho (para mostrar em Ajustes)

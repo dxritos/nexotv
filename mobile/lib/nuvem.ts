@@ -5,6 +5,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 import { aparelho, lerListaAtual, lerListas, type Lista } from './armazem';
 import { SITE } from './site';
+import { ehPC } from './pc';
+
+// celular e computador (app de Windows) usam o mesmo backup; o navegador comum não
+const semBackup = Platform.OS === 'web' && !ehPC;
 
 const POR_LISTA = ['fav_live', 'fav_vod', 'fav_series', 'depois', 'recentes', 'pos', 'vistos'];
 const GLOBAIS = ['g_recentes', 'g_pos', 'g_vistos', 'g_migrado', 'prefs', 'downloads_wifi', 'pref_ordem_vod', 'pref_ordem_series', 'pref_cat_vod', 'pref_cat_series', 'pin_adulto', 'g_favs', 'g_depois', 'g_marcas_migrado'];
@@ -55,19 +59,20 @@ export async function estadoBackup(): Promise<'ok' | 'pendente' | 'nunca'> {
 }
 
 let enviando = false;
-export async function fazerBackup(forcar = false): Promise<{ ok: boolean; msg?: string }> {
-  if (Platform.OS === 'web' || enviando) return { ok: false };
+/** intervalo: espera mínima entre envios (30 min; com aparelho vinculado, bem menos) */
+export async function fazerBackup(forcar = false, intervalo = 30 * 60e3): Promise<{ ok: boolean; msg?: string }> {
+  if (semBackup || enviando) return { ok: false };
   enviando = true;
   try {
     const ultimo = Number(await AsyncStorage.getItem('nuvem_em')) || 0;
-    if (!forcar && Date.now() - ultimo < 30 * 60e3) return { ok: true };
+    if (!forcar && Date.now() - ultimo < intervalo) return { ok: true };
     const txt = await montar();
     if (txt.length > MAX) return { ok: false, msg: 'Backup grande demais.' };
     // não reenvia o que não mudou (ignora o carimbo de hora)
     const h = hashDe(txt);
     if (!forcar && h === (await AsyncStorage.getItem('nuvem_hash'))) { await AsyncStorage.setItem('nuvem_em', String(Date.now())); return { ok: true }; }
     const a = await aparelho();
-    const r = await fetch(`${SITE}/api/backup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, data: txt, model: 'Android' }) });
+    const r = await fetch(`${SITE}/api/backup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, data: txt, model: ehPC ? 'Windows' : 'Android' }) });
     if (!r.ok) return { ok: false, msg: (await r.json().catch(() => ({}))).error || `Erro ${r.status}` };
     await AsyncStorage.multiSet([['nuvem_em', String(Date.now())], ['nuvem_hash', String(h)]]);
     return { ok: true };
@@ -108,7 +113,7 @@ export async function ultimoBackup(): Promise<number> {
 export async function trazerDoAntigo(oldMac: string, oldKey: string) {
   const a = await aparelho();
   let r: Response;
-  try { r = await fetch(`${SITE}/api/migrar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, oldMac: oldMac.trim().toUpperCase(), oldKey: oldKey.replace(/\D/g, '') }) }); }
+  try { r = await fetch(`${SITE}/api/migrar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mac: a.mac, key: a.key, oldMac: oldMac.trim().toUpperCase(), oldKey: oldKey.replace(/\D/g, ''), manter: ehPC }) }); }
   catch { throw new Error('Sem conexão com o site do NexoTV. Confira a internet.'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Erro ${r.status}`);
@@ -117,7 +122,7 @@ export async function trazerDoAntigo(oldMac: string, oldKey: string) {
 
 let ligado = false;
 export function ligarBackupAutomatico() {
-  if (ligado || Platform.OS === 'web') return;
+  if (ligado || semBackup) return;
   ligado = true;
   setTimeout(() => fazerBackup().catch(() => {}), 60e3);
   AppState.addEventListener('change', (st) => { if (st === 'background') fazerBackup().catch(() => {}); });
@@ -125,7 +130,7 @@ export function ligarBackupAutomatico() {
 
 /** o painel mandou restaurar um backup neste celular: aplica (uma vez) ao abrir o app */
 export async function verificarRestauracao(listas: Lista[]): Promise<{ aplicou: boolean; atual?: number }> {
-  if (Platform.OS === 'web') return { aplicou: false };
+  if (semBackup) return { aplicou: false };
   try {
     const a = await aparelho();
     const r = await fetch(`${SITE}/api/backup?mac=${encodeURIComponent(a.mac)}&key=${a.key}`);

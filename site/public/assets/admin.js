@@ -142,7 +142,9 @@ function desenharAparelhos() {
   const q = devBusca.toLowerCase();
   const lista = devices.filter((d) => {
     if (devFiltro === 'on' && !isOnline(d)) return false;
-    if ((devFiltro === 'tv' || devFiltro === 'celular') && (d.kind || 'tv') !== devFiltro) return false;
+    // filtro "Celular" inclui o computador (mesmo app)
+    if (devFiltro === 'tv' && (d.kind || 'tv') !== 'tv') return false;
+    if (devFiltro === 'celular' && d.kind !== 'celular' && d.kind !== 'pc') return false;
     return !q || [nameOf(d), d.mac, d.model].join(' ').toLowerCase().includes(q);
   });
   $('#dev-list').innerHTML = tabela('tbl-dev', ['Aparelho', 'Status', 'Agora', '#Listas', 'Backup', 'Alertas'], lista.map((d) => {
@@ -224,6 +226,7 @@ async function openDev(d, aba) {
   $('#dlg-mac').textContent = d.mac + (d.model ? ' · ' + d.model : '');
   $('#dlg-ic').innerHTML = d.kind === 'celular'
     ? '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>'
+    : d.kind === 'pc' ? '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
     : '<svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="13" rx="2.5"/><path d="M8 21h8"/></svg>';
   $('#dlg-status').innerHTML = `${onlineBadge(d)}<span>${isOnline(d) ? '' : 'visto ' + ago(d.status_at || d.last_seen) + ' · '}${d.lists} lista(s) · backup ${d.last_backup ? ago(d.last_backup) : 'nenhum'}</span>`;
   $('#n-listas').textContent = d.lists || ''; $('#n-backups').textContent = d.backups || ''; $('#n-diag').textContent = d.errors24 || '';
@@ -232,7 +235,7 @@ async function openDev(d, aba) {
   $('#lbl').value = d.label || ''; $('#kind').value = d.kind || 'tv';
   $('#adult-block').checked = !!d.adult_block;
   $('#pending').hidden = !d.pending;
-  $('#dlg-info').innerHTML = [['Tipo', { celular: 'Celular', pc: 'Computador (testador)' }[d.kind] || 'TV'], ['Modelo', d.model || '—'], ['Endereço (MAC)', `<span class="mono">${esc(d.mac)}</span>`],
+  $('#dlg-info').innerHTML = [['Tipo', { celular: 'Celular', pc: 'Computador' }[d.kind] || 'TV'], ['Modelo', d.model || '—'], ['Endereço (MAC)', `<span class="mono">${esc(d.mac)}</span>`],
     ['Cadastrado em', fmt(d.created_at)], ['Último contato', `${fmt(d.status_at || d.last_seen)} (${ago(d.status_at || d.last_seen)})`], ['Backups guardados', d.backups || 0]]
     .map(([k, v]) => `<dt>${k}</dt><dd>${typeof v === 'string' && v.startsWith('<') ? v : esc(v)}</dd>`).join('');
   const others = devices.filter((x) => x.mac !== d.mac);

@@ -13,6 +13,7 @@ import { useApp } from '@/lib/contexto';
 import { baixar, definirSoWifi, espaco, removerVarios, tamanho, useDownloads, type Download } from '@/lib/downloads';
 import { tocar } from '@/lib/fila';
 import { COR, FONTE, RAIO } from '@/lib/tema';
+import { ehPC } from '@/lib/pc';
 
 type Grupo = { chave: string; titulo: string; img: string; serieId?: string; itens: Download[] };
 
@@ -62,11 +63,14 @@ export default function Downloads() {
         <View style={{ flex: 1.05, paddingLeft: 20, paddingTop: 14 }}>
           <View style={s.topo}>
             <Text style={s.titulo}>Downloads</Text>
-            <Pressable onPress={() => definirSoWifi(!soWifi)} style={s.pilula}>
+            {/* no computador não tem plano de dados: sem a opção "Só no Wi-Fi" */}
+            {ehPC ? null : (
+              <Pressable onPress={() => definirSoWifi(!soWifi)} style={s.pilula}>
               <Ionicons name="wifi" size={14} color={soWifi ? COR.roxoClaro : COR.mudo} />
               <Text style={s.pilulaTxt}>Só no Wi-Fi</Text>
               <View style={[s.chave, soWifi && { backgroundColor: COR.roxo }]}><View style={[s.bola, soWifi && { alignSelf: 'flex-end' }]} /></View>
             </Pressable>
+            )}
           </View>
 
           {doAntigo.length ? (
