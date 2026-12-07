@@ -1,4 +1,5 @@
 // Quando uma atualização (EAS Update) termina de baixar em segundo plano, oferece reiniciar na hora.
+import { antesDeReiniciar } from '@/lib/rastro';
 import { Ionicons } from '@expo/vector-icons';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
@@ -16,7 +17,7 @@ function Aviso() {
       <View style={s.aviso}>
         <Ionicons name="sparkles" size={16} color={COR.roxoClaro} />
         <Text style={s.txt}>Nova versão do app pronta</Text>
-        <Pressable onPress={() => Updates.reloadAsync().catch(() => {})} style={s.btn}><Text style={s.btnTxt}>Reiniciar</Text></Pressable>
+        <Pressable onPress={() => antesDeReiniciar().then(() => Updates.reloadAsync()).catch(() => {})} style={s.btn}><Text style={s.btnTxt}>Reiniciar</Text></Pressable>
         <Pressable onPress={() => setFechado(true)} hitSlop={10}><Ionicons name="close" size={16} color={COR.mudo} /></Pressable>
       </View>
     </View>

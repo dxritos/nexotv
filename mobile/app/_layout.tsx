@@ -12,7 +12,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AvisoAtualizacao from '@/components/AvisoAtualizacao';
 import { ligarPC } from '@/lib/teclado';
 import { ehPC } from '@/lib/pc';
-import { capturarErros, conferirFechamento, enviarErro, resumoErro } from '@/lib/rastro';
+import { capturarErros, conferirFechamento, enviarErro, resumoErro, antesDeReiniciar } from '@/lib/rastro';
 import { SITE } from '@/lib/site';
 import MiniPlayer from '@/components/MiniPlayer';
 import PinModal from '@/components/PinModal';
@@ -95,7 +95,7 @@ export default function Raiz() {
       if (d?.tipo === 'lembrete' && d.canal) setTimeout(() => router.push({ pathname: '/(tabs)/aovivo', params: { canal: d.canal!, cat: d.cat || '' } }), 600);
       const ds = r?.notification.request.content.data as { tipo?: string; id?: string; nome?: string; img?: string } | undefined;
       // nova versão: se o app já estava aberto, reinicia com ela (aberto do zero já vem com ela)
-      if (quente && ds?.tipo === 'atualizacao' && Updates.isEnabled) Updates.reloadAsync().catch(() => {});
+      if (quente && ds?.tipo === 'atualizacao' && Updates.isEnabled) antesDeReiniciar().then(() => Updates.reloadAsync()).catch(() => {});
       if (ds?.tipo === 'serie' && ds.id) setTimeout(() => router.push({ pathname: '/serie/[id]', params: { id: ds.id!, nome: ds.nome || '', img: ds.img || '' } }), 600);
     };
     Notifications.getLastNotificationResponseAsync().then(abrir).catch(() => {});

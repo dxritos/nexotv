@@ -1,4 +1,5 @@
 // Ajustes (deitado, duas colunas): listas e preferências | aparelho e sobre.
+import { antesDeReiniciar } from '@/lib/rastro';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
@@ -93,7 +94,7 @@ export default function Ajustes() {
     try {
       const r = await Updates.checkForUpdateAsync();
       if (!r.isAvailable) aviso('O app já está na versão mais nova.');
-      else { aviso('Baixando atualização…'); await Updates.fetchUpdateAsync(); await Updates.reloadAsync(); }
+      else { aviso('Baixando atualização…'); await Updates.fetchUpdateAsync(); await antesDeReiniciar(); await Updates.reloadAsync(); }
     } catch { aviso('Sem conexão para procurar atualização.'); }
     setBuscando(false);
   };
