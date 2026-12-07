@@ -131,7 +131,7 @@ export default function Downloads() {
               {pendentes.length ? (
                 <ScrollView contentContainerStyle={{ paddingBottom: 20 }}>
                   {pendentes.map((d, i) => <LinhaEp key={d.id} d={d} ordem={d.estado === 'fila' ? fila.indexOf(d) + 1 + (ativo ? 1 : 0) : undefined} titulo onAssistir={() => assistir(d)} primeira={i === 0} />)}
-                  <Text style={s.dica}>Continua com o app minimizado ou fechado; o progresso aparece na notificação. Se a lista tiver limite de conexões, evite assistir em outro aparelho enquanto baixa.</Text>
+                  <Text style={s.dica}>{ehPC ? 'Continua com o app minimizado. Se fechar, retoma de onde parou quando abrir de novo. Se a lista tiver limite de conexões, evite assistir em outro aparelho enquanto baixa.' : 'Continua com o app minimizado ou fechado; o progresso aparece na notificação. Se a lista tiver limite de conexões, evite assistir em outro aparelho enquanto baixa.'}</Text>
                 </ScrollView>
               ) : (
                 <View style={s.painelVazio}>

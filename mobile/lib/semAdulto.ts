@@ -20,7 +20,11 @@ export async function semAdulto<T>(arr: T[], listas: Lista[], pegar: (x: T) => {
   const ok = await Promise.all(arr.map(async (x) => {
     const { item, titulo, lista } = pegar(x);
     if (adulto(item.nome) || (titulo && adulto(titulo))) return false;
-    if (item.cat && lista != null && (await cats(lista, item.tipo)).has(item.cat)) return false;
+    if (item.cat) {
+      // lista conhecida: confere nela; desconhecida (veio de outro aparelho): confere em todas daqui
+      const ids = lista != null && listas.some((l) => l.id === lista) ? [lista] : listas.map((l) => l.id);
+      for (const id of ids) if ((await cats(id, item.tipo)).has(item.cat)) return false;
+    }
     return true;
   }));
   return arr.filter((_, i) => ok[i]);

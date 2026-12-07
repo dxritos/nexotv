@@ -163,8 +163,14 @@ async function iniciar() {
   }
   if (noPC) {
     BD.directories.documents = await pc!.dlPasta!().catch(() => '');
-    // o que estava baixando quando o app fechou continua do ponto onde parou
-    itens = itens.map((d) => (d.estado === 'baixando' ? { ...d, estado: 'fila' as Estado } : d));
+    // o que estava baixando quando o app fechou continua do ponto onde parou; itens criados antes da pasta
+    // existir (app 1.2) ganham o caminho certo em Vídeos\NexoTV
+    const pasta = BD.directories.documents;
+    itens = itens.map((d) => {
+      const nome = d.arquivo.split(/[\\/]/).pop() || `${d.id}.${extDe(d)}`;
+      const arquivo = d.estado !== 'pronto' && pasta && !d.arquivo.startsWith(pasta) ? `${pasta}/${nome}` : d.arquivo;
+      return { ...d, arquivo, ...(d.estado === 'baixando' || (d.estado === 'erro' && /1\.3/.test(d.erro || '')) ? { estado: 'fila' as Estado, erro: undefined, tentativas: 0 } : {}) };
+    });
   }
   configurar();
   // reencontra o que o Android continuou baixando enquanto o app estava fechado
@@ -244,7 +250,9 @@ export function baixar(faixas: Faixa[], lista: number) {
     const ja = achar(id);
     if (ja) { if (ja.estado === 'erro') mudar(id, { estado: 'fila', tentativas: 0 }); continue; }
     const pasta = BD ? BD.directories.documents : '';
-    itens.push({ ...f, id, lista, arquivo: `${pasta}/${id}.${extDe(f)}`, estado: 'fila', bytes: 0, total: 0, criado: Date.now() + n++ });
+    // PC com o app antigo (sem downloads): já mostra o porquê, em vez de ficar "Na fila"
+    const semMotor = !!pc && !BD;
+    itens.push({ ...f, id, lista, arquivo: `${pasta}/${id}.${extDe(f)}`, estado: semMotor ? 'erro' : 'fila', ...(semMotor ? { erro: 'Instale a versão nova do app de PC (1.3) para baixar.' } : {}), bytes: 0, total: 0, criado: Date.now() + n++ });
   }
   avisar(); salvar(); processar();
 }

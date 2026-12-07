@@ -18,7 +18,7 @@ const baseDe = (k: string) => (/^s:.*:\d+:\d+$/.test(k) ? k.replace(/:\d+:\d+$/,
 type Rec = { base?: string; url?: string; em: number };
 function juntarRecentes<T extends Rec>(meus: T[], deles: T[], chave: (r: T) => string, max: number) {
   const m = new Map<string, T>();
-  for (const r of [...meus, ...deles]) { const k = chave(r); const a = m.get(k); if (!a || (r.em || 0) > (a.em || 0)) m.set(k, r); }
+  for (const r of [...meus, ...deles]) { const k = chave(r); const a = m.get(k); if (!a || (r.em || 0) >= (a.em || 0)) m.set(k, r); } // empate: o de lá (já com a lista certa daqui)
   return [...m.values()].sort((a, b) => (b.em || 0) - (a.em || 0)).slice(0, max);
 }
 /** posição: fica a do aparelho que viu aquele título por último; assistido lá → tira daqui também */
@@ -30,7 +30,7 @@ function juntarPos(meus: Record<string, any>, deles: Record<string, any>, emMeu:
 }
 const uniao = (a: Record<string, 1>, b: Record<string, 1>) => ({ ...a, ...b });
 function juntarMarcas(a: any[], b: any[], chave: (x: any) => string) {
-  const m = new Map<string, any>(); for (const x of [...a, ...b]) if (x && !m.has(chave(x))) m.set(chave(x), x); return [...m.values()];
+  const m = new Map<string, any>(); for (const x of [...a, ...b]) if (x) m.set(chave(x), x); return [...m.values()]; // o de lá por cima (lista certa)
 }
 
 /** junta o backup de outro aparelho com o que existe aqui; devolve se mudou algo */
@@ -41,13 +41,22 @@ export async function juntarHistorico(dados: any, listas: Lista[]): Promise<bool
   const aqui = Object.fromEntries(await AsyncStorage.multiGet(chaves));
   const pares: [string, string][] = [];
 
-  const rM = ler<any[]>(aqui.g_recentes, []), rD = ler<any[]>(g.g_recentes, []);
+  // os itens do outro aparelho apontam para o número da lista DE LÁ: troca pelo da mesma lista aqui
+  // (pelo nome, pela lista aberta lá ou, se aqui só tem uma, por ela) — senão o filtro de adulto e o "abrir" se perdem
+  const porAss0 = new Map(listas.map((l) => [assinatura(l), l.id]));
+  const porNome = new Map(listas.map((l) => [String(l.name || '').trim().toLowerCase(), l.id]));
+  const idPadrao = (dados.listaAtual && porAss0.get(dados.listaAtual)) ?? (listas.length === 1 ? listas[0].id : undefined);
+  const mapear = (x: any) => {
+    const id = (x?.nomeLista && porNome.get(String(x.nomeLista).trim().toLowerCase())) ?? idPadrao;
+    return id != null && x ? { ...x, origem: id } : x;
+  };
+  const rM = ler<any[]>(aqui.g_recentes, []), rD = ler<any[]>(g.g_recentes, []).map(mapear);
   const emM = new Map(rM.map((r) => [r.base, r.em || 0])), emD = new Map(rD.map((r) => [r.base, r.em || 0]));
   pares.push(['g_recentes', JSON.stringify(juntarRecentes(rM, rD, (r) => r.base || r.url || '', 40))]);
   const vD = ler<Record<string, 1>>(g.g_vistos, {});
   pares.push(['g_pos', JSON.stringify(juntarPos(ler(aqui.g_pos, {}), ler(g.g_pos, {}), (k) => emM.get(baseDe(k)) || 0, (k) => emD.get(baseDe(k)) || 0, vD))]);
   pares.push(['g_vistos', JSON.stringify(uniao(ler(aqui.g_vistos, {}), vD))]);
-  for (const q of ['g_favs', 'g_depois'] as const) pares.push([q, JSON.stringify(juntarMarcas(ler(aqui[q], []), ler(g[q], []), (x) => `${x.base}|${x.item?.tipo}`))]);
+  for (const q of ['g_favs', 'g_depois'] as const) pares.push([q, JSON.stringify(juntarMarcas(ler(aqui[q], []), ler<any[]>(g[q], []).map(mapear), (x) => `${x.base}|${x.item?.tipo}`))]);
 
   // por lista (mesmo servidor + usuário nos dois aparelhos)
   const porAss = new Map(listas.map((l) => [assinatura(l), l.id]));
@@ -78,7 +87,7 @@ async function pedir(corpo?: object) {
     if (!r.ok) throw new Error(j.error || `Erro ${r.status}`);
     return j;
   }
-  const ja = ler<Record<string, string>>(await AsyncStorage.getItem('vinculo_hash'), {});
+  const ja = ler<Record<string, string>>(await AsyncStorage.getItem('vinculo_hash2'), {});
   const r = await fetch(`${SITE}/api/vinculo?mac=${encodeURIComponent(a.mac)}&key=${a.key}&ja=${encodeURIComponent(Object.entries(ja).map(([m, h]) => `${m}=${h}`).join(','))}`);
   if (!r.ok) throw new Error(`Erro ${r.status}`);
   return r.json();
@@ -111,9 +120,9 @@ export async function sincronizar(forcar = false) {
     const novos = (j.vinculados || []).filter((v: any) => v.data);
     if (novos.length) {
       const listas = await lerListas();
-      const ja = ler<Record<string, string>>(await AsyncStorage.getItem('vinculo_hash'), {});
+      const ja = ler<Record<string, string>>(await AsyncStorage.getItem('vinculo_hash2'), {});
       for (const v of novos) { try { await juntarHistorico(JSON.parse(v.data), listas); ja[v.mac] = v.hash; } catch { /* backup estranho: ignora */ } }
-      await AsyncStorage.setItem('vinculo_hash', JSON.stringify(ja));
+      await AsyncStorage.setItem('vinculo_hash2', JSON.stringify(ja));
     }
   } catch { /* sem internet: tenta depois */ }
   finally { rodando = false; }
