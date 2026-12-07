@@ -22,6 +22,9 @@ export async function onRequestGet({ request, env }) {
       FROM playlists p LEFT JOIN device_meta m ON m.mac = p.mac ORDER BY p.id`).all();
     const { results: st } = await d.prepare('SELECT * FROM list_status').all();
     const byId = new Map(st.map((r) => [r.playlist_id, r]));
+    // aparelhos tocando algo agora pelo NexoTV (o "em uso" de alguns provedores fica sempre em 0)
+    const { results: vivos } = await d.prepare('SELECT mac, data FROM device_status WHERE at > ?').bind(now() - 150).all();
+    const tocando = new Set(vivos.filter((v) => { try { return !!JSON.parse(v.data).playing; } catch { return false; } }).map((v) => v.mac));
     // a mesma conta em vários aparelhos é consultada uma vez só
     const seen = new Map();
     const out = [];
@@ -39,7 +42,7 @@ export async function onRequestGet({ request, env }) {
       }
       out.push({ id: p.id, mac: p.mac, name: p.name, device: p.label || p.mac, type: p.type, host: acc ? hostOf(acc.base) : '',
         acc: acc ? `${hostOf(acc.base)}|${acc.user}`.toLowerCase() : `id${p.id}`,
-        canCheck: !!acc, ...(s ? { ok: s.ok, exp: s.exp, status: s.status, active: s.active, max: s.max, error: s.error, checked_at: s.checked_at } : {}) });
+        canCheck: !!acc, tocando: tocando.has(p.mac) ? 1 : 0, ...(s ? { ok: s.ok, exp: s.exp, status: s.status, active: s.active, max: s.max, error: s.error, checked_at: s.checked_at } : {}) });
     }
     return json({ lists: out });
   }

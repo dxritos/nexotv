@@ -460,8 +460,12 @@ async function carregarListas(refresh) {
       else if (x.ok) {
         const dl = daysLeft(x.exp);
         vence = `<span class="badge ${dl.c}">${dl.t}</span>${x.exp ? `<span class="sub">${fmtData(x.exp)}</span>` : ''}`;
-        const max = x.max || 0, cheio = max && x.active >= max;
-        con = `<span class="meter ${cheio ? 'cheio' : ''}"><i><u data-w="${max ? Math.min(100, (x.active / max) * 100) : 0}"></u></i>${x.active}/${max || '∞'}</span>`;
+        // em uso: o que o provedor informa ou, se for mais, quantos aparelhos estão tocando esta lista pelo NexoTV agora
+        const nossos = x.itens.reduce((n, i) => n + (i.tocando || 0), 0);
+        const uso = Math.max(x.active || 0, nossos);
+        const max = x.max || 0, cheio = max && uso >= max;
+        con = `<span class="meter ${cheio ? 'cheio' : ''}" title="${nossos > (x.active || 0) ? `${nossos} assistindo agora pelo NexoTV (o servidor informa ${x.active || 0})` : 'Informado pelo servidor da lista'}"><i><u data-w="${max ? Math.min(100, (uso / max) * 100) : 0}"></u></i>${uso}/${max || '∞'}</span>`
+          + (nossos > (x.active || 0) ? `<span class="sub">${nossos} pelo NexoTV agora</span>` : '');
       } else if (x.error) vence = `<span class="badge bad">Erro</span><span class="sub err-txt">${esc(x.error)}</span>`;
       const aps = x.itens.map((i) => `<button class="chipx linkish" type="button" data-ap="${esc(i.mac)}">${esc(i.device)}</button>`).join('');
       return `<tr><td class="main">${esc(x.name)}<span class="sub">${x.type === 'xtream' ? 'Xtream' : 'M3U'}</span></td>
