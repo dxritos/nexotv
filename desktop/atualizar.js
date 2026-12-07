@@ -62,10 +62,16 @@ async function verificar(aoPronto) {
       if (rel.startsWith('/') || rel.split('/').includes('..')) throw new Error(`caminho inválido: ${rel}`);
       const ali = path.join(pasta(), rel);
       // arquivo igual ao que já temos: copia daqui; senão baixa do site
-      const buf = atual.arquivos && atual.arquivos[rel] === hash && fs.existsSync(ali)
+      let buf = atual.arquivos && atual.arquivos[rel] === hash && fs.existsSync(ali)
         ? fs.readFileSync(ali)
         : await buscar(REMOTO + rel.split('/').map(encodeURIComponent).join('/'));
-      if (crypto.createHash('sha256').update(buf).digest('hex') !== hash) throw new Error(`arquivo diferente do esperado: ${rel}`);
+      let ok = crypto.createHash('sha256').update(buf).digest('hex') === hash;
+      // HTML com o script do Cloudflare Web Analytics injetado no caminho: tira o script e confere de novo
+      if (!ok && /\.html$/.test(rel)) {
+        const limpo = Buffer.from(buf.toString('utf8').replace(/<script[^>]*cloudflareinsights[\s\S]*?<\/script>\s*/gi, ''), 'utf8');
+        if (crypto.createHash('sha256').update(limpo).digest('hex') === hash) { buf = limpo; ok = true; }
+      }
+      if (!ok) throw new Error(`arquivo diferente do esperado: ${rel}`);
       const f = path.join(tmp, rel);
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, buf);

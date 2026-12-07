@@ -39,7 +39,15 @@ async function responder(request, env, ctx, url) {
     const mod = routes[url.pathname.replace(/\/+$/, '')];
     if (!mod) {
       if (url.pathname.startsWith('/api/')) return Response.json({ error: 'Não encontrado.' }, { status: 404 });
-      return env.ASSETS.fetch(request);
+      const res = await env.ASSETS.fetch(request);
+      // telas do app de PC: a Cloudflare não pode mexer nos arquivos (o Web Analytics injetava um script no HTML
+      // e o app recusava a atualização por não bater o hash)
+      if (url.pathname.startsWith('/pc/')) {
+        const r = new Response(res.body, res);
+        r.headers.set('cache-control', url.pathname.endsWith('manifest.json') ? 'no-cache, no-transform' : 'public, max-age=300, no-transform');
+        return r;
+      }
+      return res;
     }
     const m = request.method.charAt(0) + request.method.slice(1).toLowerCase();
     const handler = mod[`onRequest${m}`] || mod.onRequest;
