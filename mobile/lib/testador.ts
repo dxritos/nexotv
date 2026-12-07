@@ -1,11 +1,14 @@
 // Teste de canais pedido pelo painel: roda no celular (internet de casa), porque muitos provedores
 // recusam o teste vindo do servidor do site. Só roda com o app aberto e só quando o painel pede para este aparelho.
 import { AppState, Platform } from 'react-native';
-import { aparelho } from './armazem';
+import { aparelho, lerListas } from './armazem';
+import { assinatura } from './nuvem';
+import { ehPC } from './pc';
+import { adulto, categorias, itensDaCategoria, urlDe } from './xtream';
 import { SITE } from './site';
 
 /** versão do testador: o painel avisa quando o app do celular está desatualizado */
-export const TESTADOR_V = 3;
+export const TESTADOR_V = 4; // 4: "Testar telas"
 
 type ItemJob = { id: string; u: string[] };
 type Res = { id: string; ok: boolean; ms: number; d: string; estado: 'ok' | 'fora' | 'indisponivel' };
@@ -88,13 +91,61 @@ async function chamar(metodo: 'GET' | 'POST', corpo?: object) {
   return r.json();
 }
 
+// ---------- "Testar telas" (painel): todos os aparelhos abrem um canal da lista no mesmo segundo ----------
+const telasFeitas = new Set<number>();
+async function testarTela(t: { id: number; sig: string; em: number; dur: number }) {
+  if (telasFeitas.has(t.id)) return;
+  telasFeitas.add(t.id);
+  let res: { ok: boolean; d: string; bytes: number; status: number } = { ok: false, d: 'Esta lista não está neste aparelho.', bytes: 0, status: 0 };
+  try {
+    const l = (await lerListas()).find((x) => assinatura(x).toLowerCase() === String(t.sig).toLowerCase());
+    if (l) {
+      // um canal qualquer da lista (1ª categoria que não seja adulta); .ts = uma conexão só, contínua
+      const cat = (await categorias(l, 'live')).find((c) => !adulto(c.nome));
+      const canal = cat ? (await itensDaCategoria(l, 'live', cat.id))[0] : undefined;
+      if (!canal) res = { ok: false, d: 'Não achou canal para abrir.', bytes: 0, status: 0 };
+      else {
+        const url = urlDe(l, canal).replace(/\.m3u8(\?|$)/, '.ts$1');
+        await new Promise((ok) => setTimeout(ok, Math.max(0, t.em) * 1000));
+        res = await segurar(url, t.dur * 1000);
+      }
+    }
+  } catch { res = { ok: false, d: 'Erro no aparelho.', bytes: 0, status: 0 }; }
+  try { await chamar('POST', { telas: { id: t.id, ...res } }); } catch { /* sem internet */ }
+}
+/** abre o canal e fica recebendo vídeo durante "ms"; ok = continuou recebendo até o fim (o provedor não cortou) */
+async function segurar(url: string, ms: number) {
+  const ctl = new AbortController();
+  const t0 = Date.now();
+  let bytes = 0, ultimo = 0, status = 0;
+  const fim = setTimeout(() => ctl.abort(), ms);
+  try {
+    const f = fetchFluxo || fetch;
+    const r = await f(url, { signal: ctl.signal } as any);
+    status = r.status;
+    if (r.status >= 400) return { ok: false, d: `Recusou (${r.status})${RECUSA.has(r.status) ? ': limite de telas?' : ''}`, bytes: 0, status };
+    const rd: any = (r as any).body?.getReader?.();
+    if (!rd) return { ok: false, d: 'Este aparelho não consegue segurar a conexão.', bytes: 0, status };
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (value) { bytes += value.length; ultimo = Date.now(); }
+      if (done) break;
+    }
+  } catch { /* fim do tempo (abort) ou o provedor cortou */ }
+  finally { clearTimeout(fim); ctl.abort(); }
+  const durou = (ultimo || Date.now()) - t0;
+  const ok = bytes > 100 * 1024 && durou >= ms - 4000;
+  return { ok, bytes, status, d: ok ? `Assistiu ${Math.round(ms / 1000)} s sem cair` : bytes ? `Caiu depois de ${Math.round(durou / 1000)} s` : 'Não recebeu vídeo' };
+}
+
 let rodando = false;
 export async function rodada() {
   if (rodando || AppState.currentState !== 'active') return;
   rodando = true;
   try {
     for (;;) {
-      const { job } = await chamar('GET');
+      const { job, telas } = await chamar('GET');
+      if (telas?.id) testarTela(telas); // em paralelo: não segura a fila de canais
       if (!job?.itens?.length) break;
       const jid = job.jid;
       let lote: Res[] = [], recusas = 0, parar = false, enviado = Date.now();
@@ -122,7 +173,7 @@ export async function rodada() {
 let ligado = false;
 /** confere de tempos em tempos se o painel pediu um teste para este celular */
 export function ligarTestador() {
-  if (ligado || Platform.OS === 'web') return;
+  if (ligado || (Platform.OS === 'web' && !ehPC)) return; // celular e app de PC
   ligado = true;
   setTimeout(rodada, 5e3);
   setInterval(rodada, 20e3);

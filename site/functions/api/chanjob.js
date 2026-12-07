@@ -23,16 +23,23 @@ export async function onRequestGet({ request, env }) {
   const v = Number(q.get('v')) || 0;
   await d.prepare('INSERT INTO tester_seen (mac, at, v) VALUES (?, ?, ?) ON CONFLICT(mac) DO UPDATE SET at = excluded.at, v = excluded.v WHERE tester_seen.at < excluded.at - 40 OR tester_seen.v <> excluded.v').bind(a.mac, now(), v).run();
   await d.prepare('UPDATE devices SET last_seen = ? WHERE mac = ? AND last_seen < ?').bind(now(), a.mac, now() - 120).run();
+  // "Testar telas" pedido no painel para este aparelho (ainda sem resposta dele)
+  let telas = null;
+  if (v >= 4) {
+    const t = await d.prepare("SELECT id, sig, inicio, res FROM screen_test WHERE inicio > ? AND macs LIKE ? ORDER BY id DESC LIMIT 1").bind(now() - 40, `%"${a.mac}"%`).first();
+    if (t && !(a.mac in JSON.parse(t.res || '{}'))) telas = { id: t.id, sig: t.sig, em: t.inicio - now(), dur: 30 };
+  }
+  const resp = (o) => json(telas ? { ...o, telas } : o);
   const j = await d.prepare('SELECT * FROM chan_job WHERE mac = ? AND fim = 0 AND parar = 0').bind(a.mac).first();
-  if (!j) return json({ job: null });
+  if (!j) return resp({ job: null });
   const p = await d.prepare('SELECT * FROM playlists WHERE id = ?').bind(j.pid).first();
-  if (!p) { await d.prepare('UPDATE chan_job SET fim = 1 WHERE mac = ?').bind(a.mac).run(); return json({ job: null }); }
+  if (!p) { await d.prepare('UPDATE chan_job SET fim = 1 WHERE mac = ?').bind(a.mac).run(); return resp({ job: null }); }
   let ids = [];
   try { ids = JSON.parse(j.ids); } catch { /* vazio */ }
   const resto = ids.slice(j.feitos, j.feitos + MAX_LOTE);
-  if (!resto.length) { await d.prepare('UPDATE chan_job SET fim = 1, updated_at = ? WHERE mac = ?').bind(now(), a.mac).run(); return json({ job: null }); }
+  if (!resto.length) { await d.prepare('UPDATE chan_job SET fim = 1, updated_at = ? WHERE mac = ?').bind(now(), a.mac).run(); return resp({ job: null }); }
   await d.prepare('UPDATE chan_job SET updated_at = ? WHERE mac = ?').bind(now(), a.mac).run();
-  return json({ job: { jid: j.created_at, pid: j.pid, total: j.total, feitos: j.feitos, itens: resto.map((id) => ({ id, u: urlsDo(p, id) })) } });
+  return resp({ job: { jid: j.created_at, pid: j.pid, total: j.total, feitos: j.feitos, itens: resto.map((id) => ({ id, u: urlsDo(p, id) })) } });
 }
 
 export async function onRequestPost({ request, env }) {
@@ -41,6 +48,13 @@ export async function onRequestPost({ request, env }) {
   const a = await deviceAuth(env, request, body.mac, String(body.key ?? ''));
   if (a.error) return a.error;
   const d = await db(env);
+  // resultado do "Testar telas": grava a resposta deste aparelho (json_set: dois aparelhos ao mesmo tempo não se apagam)
+  if (body.telas && body.telas.id) {
+    const o = body.telas;
+    const r = JSON.stringify({ ok: !!o.ok, d: String(o.d || '').slice(0, 120), bytes: Math.max(0, Number(o.bytes) || 0), status: Number(o.status) || 0, at: now() });
+    await d.prepare('UPDATE screen_test SET res = json_set(res, ?, json(?)) WHERE id = ? AND macs LIKE ?').bind(`$."${a.mac}"`, r, Number(o.id), `%"${a.mac}"%`).run();
+    return json({ ok: true });
+  }
   const j = await d.prepare('SELECT * FROM chan_job WHERE mac = ?').bind(a.mac).first();
   if (!j) return fail('Nenhum teste pendente.', 404);
   // resultado de um teste antigo (o painel já pediu outro): descarta e manda o celular parar esse

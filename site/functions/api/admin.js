@@ -44,6 +44,23 @@ export async function onRequestGet({ request, env }) {
     return json({ lists: out });
   }
 
+  if (action === 'telas') {
+    const t = await d.prepare('SELECT * FROM screen_test WHERE id = ?').bind(Number(q.get('id')) || 0).first();
+    if (!t) return fail('Teste não encontrado.', 404);
+    let srv = t.srv ? JSON.parse(t.srv) : null;
+    // no meio do teste (todos conectados): pergunta ao provedor quantas telas ele está contando
+    if (!srv && now() >= t.inicio + 12) {
+      const p = await d.prepare('SELECT * FROM playlists WHERE id = ?').bind(t.pid).first();
+      const acc = p && xtreamAccount(p);
+      srv = acc ? await checkXtream(acc) : { ok: 0, error: 'Lista M3U sem dados da conta' };
+      await d.prepare('UPDATE screen_test SET srv = ? WHERE id = ?').bind(JSON.stringify(srv), t.id).run();
+    }
+    const macs = JSON.parse(t.macs);
+    const { results: nomes } = await d.prepare(`SELECT mac, kind, label FROM device_meta WHERE mac IN (${macs.map(() => '?').join(',') || "''"})`).bind(...macs).all();
+    const nm = new Map(nomes.map((x) => [x.mac, x.label || ({ celular: 'Celular', pc: 'Computador' }[x.kind] || 'TV') + ' ' + x.mac.slice(-5)]));
+    return json({ inicio: t.inicio, agora: now(), aparelhos: macs.map((m) => ({ mac: m, nome: nm.get(m) || m })), res: JSON.parse(t.res || '{}'), srv });
+  }
+
   if (action === 'diag') {
     const mac = normalizeMac(q.get('mac'));
     const { results } = await d.prepare('SELECT at, kind, msg FROM diag WHERE mac = ? ORDER BY id DESC LIMIT 40').bind(mac).all();
@@ -445,6 +462,25 @@ export async function onRequestPost({ request, env }) {
       .bind(mac, p.id, JSON.stringify(ids), ids.length, now(), now()).run();
     await logEvent(env, request, 'canais', `Pediu ao ${dev.kind === 'pc' ? 'computador' : 'celular'} para testar ${ids.length} canal(is) da lista "${p.name}"`, mac);
     return json({ ok: true });
+  }
+  // "Testar telas": os celulares/computadores com esta lista e o app aberto abrem um canal ao mesmo tempo
+  if (body.action === 'telascriar') {
+    const p = await d.prepare('SELECT * FROM playlists WHERE id = ?').bind(Number(body.pid) || 0).first();
+    if (!p) return fail('Lista não encontrada.', 404);
+    const sig = assinaturaLista(p);
+    const { results: todas } = await d.prepare(`SELECT p.*, COALESCE(m.kind, 'tv') AS kind, COALESCE(m.label, '') AS label, t.at AS visto, COALESCE(t.v, 0) AS v
+      FROM playlists p LEFT JOIN device_meta m ON m.mac = p.mac LEFT JOIN tester_seen t ON t.mac = p.mac`).all();
+    const daConta = todas.filter((x) => assinaturaLista(x) === sig);
+    const nome = (x) => x.label || ({ celular: 'Celular', pc: 'Computador' }[x.kind] || 'TV') + ' ' + x.mac.slice(-5);
+    const abertos = daConta.filter((x) => (x.kind === 'celular' || x.kind === 'pc') && x.v >= 4 && x.visto > now() - 75);
+    const fechados = daConta.filter((x) => !abertos.includes(x)).map((x) => ({ nome: nome(x), tv: x.kind === 'tv' }));
+    if (!abertos.length) return fail('Nenhum celular ou computador com esta lista está com o NexoTV aberto agora. Abra o app neles (na tela inicial) e tente de novo.');
+    const macs = [...new Set(abertos.map((x) => x.mac))];
+    const inicio = now() + 30; // os apps perguntam ao site a cada 20 s: todos começam juntos
+    const ins = await d.prepare('INSERT INTO screen_test (pid, sig, inicio, macs, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, sig, inicio, JSON.stringify(macs), now()).run();
+    await d.prepare('DELETE FROM screen_test WHERE created_at < ?').bind(now() - 7 * 86400).run();
+    await logEvent(env, request, 'canais', `Testou as telas da lista "${p.name}" em ${macs.length} aparelho(s)`);
+    return json({ id: ins.meta.last_row_id, inicio, agora: now(), aparelhos: abertos.filter((x, i, a) => a.findIndex((y) => y.mac === x.mac) === i).map((x) => ({ mac: x.mac, nome: nome(x) })), fechados });
   }
   if (body.action === 'jobstop') {
     await d.prepare('UPDATE chan_job SET parar = 1 WHERE mac = ?').bind(normalizeMac(body.mac) || '').run();

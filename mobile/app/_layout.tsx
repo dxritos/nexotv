@@ -81,7 +81,7 @@ export default function Raiz() {
       };
       window.addEventListener('keydown', esc);
       const desligar = ligarPC(); // visual de app + setas/Enter em todas as telas
-      if (ehPC) { ligarBackupAutomatico(); ligarSincronia(); } // o PC também guarda backup no site e acompanha o celular vinculado
+      if (ehPC) { ligarBackupAutomatico(); ligarSincronia(); ligarTestador(); } // PC: backup, celular vinculado e testes do painel (canais/telas)
       return () => { window.removeEventListener('keydown', esc); desligar(); };
     }
     prepararNotificacoes();

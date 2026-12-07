@@ -429,3 +429,12 @@ button.rk { cursor: pointer; } button.rk:hover { background: rgba(255, 255, 255,
 #ov-chart, #as-chart { flex: 1; display: flex; flex-direction: column; }
 #ov-chart .chart, #as-chart .chart { flex: 1; height: auto; min-height: 190px; max-height: 420px; }
 @media (max-width: 640px) { #ov-chart .chart, #as-chart .chart { min-height: 150px; } }
+
+/* Testar telas */
+.telas-topo { margin: 12px 0 6px; }
+.telas-lista { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+.telas-ap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--hairline-soft); border-radius: 12px; background: var(--surface-2); }
+.telas-ap > span { display: flex; align-items: center; gap: 8px; text-align: right; }
+.telas-ap .sub { display: inline; margin: 0; }
+.telas-fim { margin-top: 12px; line-height: 1.5; }
+.telas-fora { font-size: 13px; margin-top: 8px; }

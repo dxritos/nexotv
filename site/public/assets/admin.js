@@ -468,7 +468,7 @@ async function carregarListas(refresh) {
         <td data-l="Aparelhos" class="full"><div class="chips">${aps}</div></td>
         <td data-l="Servidor" class="mono">${esc(x.host || '—')}</td>
         <td data-l="Vencimento">${vence}</td><td data-l="Conexões">${con}</td>
-        <td class="full"><div class="acts"><button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
+        <td class="full"><div class="acts">${x.canCheck ? `<button class="mini-btn" type="button" data-telas="${x.id}">Testar telas</button>` : ''}<button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
     }), 'Nenhuma lista cadastrada. Use "+ Adicionar lista".');
     const last = Math.max(0, ...r.lists.map((x) => x.checked_at || 0));
     const nAp = new Set(r.lists.map((x) => x.mac)).size;
@@ -478,7 +478,58 @@ async function carregarListas(refresh) {
   $('#exp-refresh').disabled = false; $('#exp-refresh').textContent = 'Verificar agora';
 }
 $('#exp-refresh').addEventListener('click', () => carregarListas(true));
+
+// ---------- Testar telas: os aparelhos com a lista abrem um canal ao mesmo tempo ----------
+let telasT = null;
+function fecharTelas() { clearTimeout(telasT); telasT = null; $('#dlg-telas').close(); }
+$('#telas-fechar').addEventListener('click', fecharTelas);
+$('#telas-ok').addEventListener('click', fecharTelas);
+async function testarTelas(pid) {
+  clearTimeout(telasT);
+  const corpo = $('#telas-corpo');
+  corpo.innerHTML = '<p class="muted">Pedindo aos aparelhos…</p>';
+  $('#dlg-telas').showModal();
+  let r;
+  try { r = await api('POST', null, { action: 'telascriar', pid }); }
+  catch (err) { corpo.innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`; return; }
+  const dif = r.agora - Date.now() / 1000; // relógio do site x deste navegador
+  const fechados = r.fechados.length ? `<p class="muted telas-fora">Fora do teste: ${r.fechados.map((x) => esc(x.nome) + (x.tv ? ' (a TV não participa)' : ' (app fechado)')).join(', ')}.</p>` : '';
+  const ver = async () => {
+    let st;
+    try { st = await api('GET', { action: 'telas', id: r.id }); } catch { st = null; }
+    const agora = Date.now() / 1000 + dif;
+    const falta = Math.ceil(r.inicio - agora), corrido = Math.floor(agora - r.inicio);
+    const res = st ? st.res : {};
+    const aps = st ? st.aparelhos : r.aparelhos;
+    const responderam = aps.filter((a) => res[a.mac]).length;
+    const ok = aps.filter((a) => res[a.mac] && res[a.mac].ok).length;
+    const acabou = responderam === aps.length || corrido > 75;
+    const topo = falta > 0 ? `Começa em <b>${falta} s</b>. Deixe o NexoTV aberto nos aparelhos.`
+      : !acabou ? `Assistindo ao mesmo tempo… <b>${Math.min(corrido, 30)} de 30 s</b>` : '';
+    const linhas = aps.map((a) => {
+      const x = res[a.mac];
+      const est = x ? `<span class="badge ${x.ok ? 'ok' : 'bad'}">${x.ok ? 'Funcionou' : 'Falhou'}</span><span class="sub">${esc(x.d)}</span>`
+        : acabou ? '<span class="badge">Sem resposta</span><span class="sub">O app fechou ou saiu da tela?</span>' : '<span class="muted">aguardando…</span>';
+      return `<li class="telas-ap"><b>${esc(a.nome)}</b><span>${est}</span></li>`;
+    }).join('');
+    const srv = st && st.srv && st.srv.ok ? `<p class="muted">No meio do teste, o servidor da lista contava <b>${st.srv.active} de ${st.srv.max || '∞'}</b> telas em uso.</p>` : '';
+    let conclusao = '';
+    if (acabou) {
+      const max = st && st.srv && st.srv.ok ? st.srv.max : 0;
+      conclusao = `<p class="telas-fim"><b>${ok} de ${aps.length} ${aps.length === 1 ? 'aparelho assistiu' : 'aparelhos assistiram'} ao mesmo tempo.</b> `
+        + (ok < aps.length && ok > 0 ? `O provedor deixou só ${ok}: o limite dele ainda está em ${ok} tela(s) (contando quem mais estava assistindo).`
+          : max && ok > max ? `Funcionaram mais telas do que o servidor informa (${max}): a tela extra está liberada, só o número que ele mostra está desatualizado.`
+          : ok === aps.length && aps.length > 1 ? 'Todas funcionaram.' : '')
+        + (aps.length < 3 ? ' Para testar 3 telas, abra o NexoTV em mais um celular ou computador com esta lista.' : '') + '</p>';
+    }
+    corpo.innerHTML = (topo ? `<p class="telas-topo">${topo}</p>` : '') + `<ul class="telas-lista">${linhas}</ul>` + srv + conclusao + fechados;
+    if (!acabou && $('#dlg-telas').open) telasT = setTimeout(ver, 2000);
+  };
+  ver();
+}
 $('#exp-list').addEventListener('click', async (e) => {
+  const bt = e.target.closest('[data-telas]');
+  if (bt) return testarTelas(Number(bt.dataset.telas));
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.ap) return openDev(devByMac(b.dataset.ap), 'listas');
   if (b.dataset.canais) { ir('canais'); await preencherListasCanais(); $('#ch-lista').value = b.dataset.canais; abaCanais('teste'); carregarCanais(); return; }
