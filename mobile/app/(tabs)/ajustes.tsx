@@ -14,7 +14,7 @@ import { bloqueadoPeloPainel, bloquear, criarPin, pedirPin, removerPin, temPin }
 import { router } from 'expo-router';
 import { useApp } from '@/lib/contexto';
 import { SITE } from '@/lib/site';
-import { definirSempreMpv, ehPC, sempreMpv } from '@/lib/pc';
+import { definirSempreMpv, ehPC, MODOS_VIDEO, pc, sempreMpv } from '@/lib/pc';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
 export default function Ajustes() {
@@ -24,6 +24,8 @@ export default function Ajustes() {
   useEffect(() => { lerPrefs().then(setPrefs); }, []);
   const aviso = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2500); };
   const [mpvSempre, setMpvSempre] = useState(sempreMpv());
+  const [modoVid, setModoVid] = useState('');
+  useEffect(() => { pc?.modoVideo?.().then(setModoVid).catch(() => {}); }, []);
   const mudar = async (k: 'autoProximo' | 'ocultarAdulto' | 'avisarEpisodios') => {
     // mostrar conteúdo adulto pede o PIN (se tiver)
     if (k === 'ocultarAdulto' && prefs.ocultarAdulto && !(await pedirPin('PIN para mostrar conteúdo adulto'))) return; const n = { ...prefs, [k]: !prefs[k] }; setPrefs(n); gravarPrefs(n); aviso('Preferência salva.'); };
@@ -80,6 +82,19 @@ export default function Ajustes() {
             <View style={s.grupo}>
               <Chave txt="Tocar o próximo episódio sozinho" on={prefs.autoProximo} onPress={() => mudar('autoProximo')} />
               {ehPC ? <Chave txt="Abrir vídeos sempre no player completo" on={mpvSempre} onPress={() => { definirSempreMpv(!mpvSempre); setMpvSempre(!mpvSempre); }} div /> : null}
+              {pc?.modoVideo ? (
+                <View style={[s.linha, s.div, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+                  <View><Text style={s.nome}>Modo de vídeo</Text><Text style={s.sub}>Se o vídeo travar, teste outro modo. O app reinicia ao trocar.</Text></View>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {MODOS_VIDEO.map((m) => (
+                      <Pressable key={m.id} onPress={() => m.id !== modoVid && pc?.definirModoVideo?.(m.id)} style={[s.modo, m.id === modoVid && s.modoOn]} testID={'modo-' + m.id}>
+                        <Text style={[s.modoTxt, m.id === modoVid && { color: '#FFF' }]}>{m.nome}</Text>
+                        <Text style={[s.modoSub, m.id === modoVid && { color: '#E6E0FF' }]}>{m.sub}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
               {travado ? null : <Chave txt="Ocultar categorias adultas" on={prefs.ocultarAdulto} onPress={() => mudar('ocultarAdulto')} div />}
               {travado ? null : <View style={[s.linha, s.div]}>
                 <Ionicons name={comPin ? 'lock-closed' : 'lock-open-outline'} size={16} color={comPin ? COR.roxoClaro : COR.texto2} />
@@ -172,6 +187,10 @@ const s = StyleSheet.create({
   sub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
   check: { width: 20, height: 20, borderRadius: 10, backgroundColor: COR.roxo, alignItems: 'center', justifyContent: 'center' },
   valorLinha: { flexDirection: 'row', alignItems: 'center' },
+  modo: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: COR.borda, backgroundColor: COR.superficie2 },
+  modoOn: { backgroundColor: COR.roxo, borderColor: COR.roxo },
+  modoTxt: { fontFamily: FONTE.titulo, fontSize: 11.5, color: COR.texto2 },
+  modoSub: { fontFamily: FONTE.texto, fontSize: 10, color: COR.mudo, marginTop: 1 },
   valor: { fontFamily: FONTE.titulo, fontSize: 16, color: COR.texto, letterSpacing: 0.5 },
   chave: { width: 38, height: 22, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.15)', padding: 3, justifyContent: 'center' },
   bola: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#FFF' },

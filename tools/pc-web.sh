@@ -19,8 +19,10 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const raiz = process.argv[2]; const arquivos = {};
 (function andar(d) { for (const n of fs.readdirSync(d)) { const f = path.join(d, n); if (fs.statSync(f).isDirectory()) andar(f); else arquivos[path.relative(raiz, f).split(path.sep).join('/')] = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'); } })(raiz);
 const sha = (process.env.WORKERS_CI_COMMIT_SHA || process.env.GITHUB_SHA || '').slice(0, 7);
-// shell: versão mínima do app instalado (desktop/package.json) que entende estas telas
-const shell = require(path.join(process.argv[3], 'desktop', 'package.json')).version || '1.0.0';
+// shell: versão mínima do app instalado que entende estas telas (desktop/package.json → "telasPrecisam").
+// Só sobe quando as telas passam a depender de algo novo do Electron; funções novas são opcionais nas telas.
+const pk = require(path.join(process.argv[3], 'desktop', 'package.json'));
+const shell = pk.telasPrecisam || '1.1.0';
 fs.writeFileSync(path.join(raiz, 'manifest.json'), JSON.stringify({ versao: `${Date.now()}${sha ? '-' + sha : ''}`, gerado: Date.now(), shell, arquivos }));
 console.log('telas do PC:', Object.keys(arquivos).length, 'arquivos');
 EOF

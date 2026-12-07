@@ -563,7 +563,7 @@ export default function Player() {
     const conta = () => { n++; if (vivo && v?.requestVideoFrameCallback) v.requestVideoFrameCallback(conta); };
     if (v?.requestVideoFrameCallback) v.requestVideoFrameCallback(conta);
     let gpu = '';
-    pc?.gpu().then((g) => { gpu = `Placa: ${g.placa || '?'} · decodificação ${g.decodificacao} · composição ${g.composicao}`; }).catch(() => {});
+    pc?.gpu().then(async (g) => { const m = (await pc?.modoVideo?.().catch(() => '')) || ''; gpu = `Placa: ${g.placa || '?'} · decodificação ${g.decodificacao} · composição ${g.composicao}${m ? ` · modo ${m}` : ''}`; }).catch(() => {});
     let q0 = v?.getVideoPlaybackQuality?.();
     const t = setInterval(() => {
       if (!v) return setDiag(['Sem vídeo na tela']);

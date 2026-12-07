@@ -11,9 +11,17 @@ const atualizar = require('./atualizar');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks'); // para saber se o vídeo tem som que o Chromium não decodifica
-// vídeo pela placa de vídeo mesmo em placas/drivers que o Chromium põe na lista de bloqueio (senão decodifica no processador e trava)
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,D3D11VideoDecoderAV1');
+// modo de vídeo (Ajustes → Modo de vídeo): placas antigas (Intel HD 4000 etc.) travam o vídeo em alguns modos.
+// Lido do arquivo de config antes de a janela abrir; trocar reinicia o app.
+const MODOS = {
+  auto: [['ignore-gpu-blocklist'], ['enable-features', 'PlatformHEVCDecoderSupport']],
+  processador: [['disable-accelerated-video-decode']],                                      // decodifica no processador
+  d3d9: [['use-angle', 'd3d9'], ['disable-direct-composition'], ['disable-accelerated-video-decode']], // desenho antigo (placas de 2012–2015)
+  opengl: [['use-angle', 'gl'], ['disable-direct-composition']],
+  semplaca: [['disable-gpu'], ['disable-gpu-compositing']],                                  // tudo no processador
+};
+const modoVideo = (() => { try { const m = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'janela.json'), 'utf8')).modoVideo; return MODOS[m] ? m : 'auto'; } catch { return 'auto'; } })();
+for (const [k, v] of MODOS[modoVideo]) app.commandLine.appendSwitch(k, v);
 // alguns servidores IPTV recusam navegadores "estranhos": tira Electron/NexoTV do user-agent
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|nexotv-pc|NexoTV)\/\S+/gi, '');
 app.setAppUserModelId('br.app.farias.nexotv');
@@ -94,6 +102,13 @@ app.on('window-all-closed', () => app.quit());
 // ---------- ponte com as telas ----------
 ipcMain.handle('tela-cheia', (_e, ligar) => { if (win) win.setFullScreen(ligar == null ? !win.isFullScreen() : !!ligar); return win ? win.isFullScreen() : false; });
 ipcMain.handle('versao', () => app.getVersion());
+ipcMain.handle('modo-video', () => modoVideo);
+ipcMain.handle('definir-modo-video', (_e, m) => {
+  if (!MODOS[m] || m === modoVideo) return false;
+  gravarConfig({ ...lerConfig(), modoVideo: m });
+  app.relaunch(); app.exit(0); // as opções da placa de vídeo só valem ao abrir
+  return true;
+});
 ipcMain.handle('atualizacao-pendente', () => atualizar.pendente());
 ipcMain.handle('aplicar-atualizacao', () => { if (atualizar.aplicar() && win) win.loadURL('app://nexo/'); });
 // diagnóstico do player (tecla I): o que a placa de vídeo está fazendo
