@@ -100,7 +100,7 @@ export default function Serie() {
   const t = useMemo(() => info?.temporadas.find((x) => x.num === temp), [info, temp]);
   const vistosNaTemp = t ? t.eps.filter((e) => vis[e.url]).length : 0;
 
-  const faixaEp = (num: string, e: Episodio): Faixa => ({ url: e.url, titulo: p.nome, sub: `T${num} · E${e.num} · ${e.nome}`, tipo: 'episode', item, serieId: p.id, temporada: num, episodio: e.num, img: e.img || p.img });
+  const faixaEp = (num: string, e: Episodio): Faixa => ({ url: e.url, titulo: p.nome, sub: `T${num} · E${e.num} · ${e.nome}`, tipo: 'episode', item, serieId: p.id, temporada: num, episodio: e.num, img: e.img || p.img, sinopse: e.sinopse, dur: e.dur });
   function abrirEp(x: InfoSerie, num: string, idx: number) {
     const tp = x.temporadas.find((y) => y.num === num);
     if (!tp) return;

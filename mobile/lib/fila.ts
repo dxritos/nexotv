@@ -11,6 +11,8 @@ export type Faixa = {
   temporada?: string;
   episodio?: string;
   img?: string;
+  sinopse?: string; // episódio: para a lista do player
+  dur?: number;     // episódio: duração em segundos (do servidor)
 };
 let fila: Faixa[] = [];
 let pos = 0;

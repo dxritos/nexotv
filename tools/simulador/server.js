@@ -125,7 +125,7 @@ function demoApi(q, res) {
     case 'get_series_info': {
       const s = DEMO.series.find((x) => String(x.series_id) === q.get('series_id')) || DEMO.series[0];
       const episodes = {};
-      for (let se = 1; se <= 3; se++) episodes[se] = Array.from({ length: 8 }, (_, e) => ({ id: String(s.series_id * 100 + se * 10 + e), episode_num: e + 1, title: `${pick(W1, e + se)} ${pick(W2, e * 3 + se)}`, container_extension: VOD_EXT, info: { movie_image: wide(`ep${s.series_id}${se}${e}`, 640, 360) } }));
+      for (let se = 1; se <= 3; se++) episodes[se] = Array.from({ length: 8 }, (_, e) => ({ id: String(s.series_id * 100 + se * 10 + e), episode_num: e + 1, title: `${pick(W1, e + se)} ${pick(W2, e * 3 + se)}`, container_extension: VOD_EXT, info: { movie_image: wide(`ep${s.series_id}${se}${e}`, 640, 360), duration_secs: 2400 + ((e * 137) % 900), plot: `${pick(W1, e + se)} leva a equipe a um caso que mexe com o passado de todos. Enquanto isso, uma descoberta muda os planos para o resto da temporada.` } }));
       return json(res, { info: { name: s.name, plot: 'Uma detetive volta à cidade natal para investigar o desaparecimento do irmão e descobre uma rede de segredos que liga as famílias mais poderosas da região.', cover: s.cover, genre: 'Drama, Suspense', releaseDate: '2024-01-10' }, episodes });
     }
     default: return json(res, []);

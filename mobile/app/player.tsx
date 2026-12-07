@@ -10,6 +10,7 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { router, useFocusEffect } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
+import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { CHEIO } from '@/lib/pc';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
+import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
@@ -88,6 +90,12 @@ export default function Player() {
   const jaAvisouMpv = useRef(false);
   const comecou = useRef(false); // web: o play() da criação se perde antes do <video> existir
   const [telaCheia, setTelaCheia] = useState(false);
+  const [volApp, setVolApp] = useState<{ v: number; mudo: boolean }>(() => {
+    if (!ehPC) return { v: 1, mudo: false };
+    try { const x = JSON.parse(localStorage.getItem('pc_volume') || 'null'); if (x && typeof x.v === 'number') return x; } catch { /* ok */ }
+    return { v: 1, mudo: false };
+  });
+  useEffect(() => { if (ehPC) { player.volume = volApp.v; player.muted = volApp.mudo; } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [diag, setDiag] = useState<string[] | null>(null); // PC: tecla I mostra quadros por segundo e a placa de vídeo
   const [rapido, setRapido] = useState(false); // segurando a tela: 2×
   const [toqueSoma, setToqueSoma] = useState(10); // toques seguidos somam: +10, +20, +30…
@@ -542,13 +550,21 @@ export default function Player() {
   })).current;
 
   // PC / navegador: teclado e mouse
+  // volume do app (PC): só o som do NexoTV, não o do Windows; lembrado para a próxima vez
+  const definirVolume = (v: number, mudo = v === 0) => {
+    v = Math.max(0, Math.min(1, v));
+    player.volume = v; player.muted = mudo;
+    setVolApp({ v, mudo });
+    if (ehPC) { try { localStorage.setItem('pc_volume', JSON.stringify({ v, mudo })); } catch { /* ok */ } }
+  };
   const mudarVolume = (d: number) => {
     const v = Math.max(0, Math.min(1, (player.muted ? 0 : player.volume) + d));
-    player.volume = v; player.muted = v === 0;
+    definirVolume(v);
     setGesto({ tipo: 'volume', v }); clearTimeout(g.current.t3); g.current.t3 = setTimeout(() => setGesto(null), 900);
   };
+  const alternarMudo = () => definirVolume(volApp.mudo && volApp.v === 0 ? 0.5 : volApp.v, !volApp.mudo);
   const atalhos = useRef<any>({});
-  atalhos.current = { mudarVolume, trocarCanal, abrirJanelinha, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  atalhos.current = { mudarVolume, alternarMudo, trocarCanal, abrirJanelinha, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     let ultMov = 0;
@@ -562,7 +578,7 @@ export default function Player() {
       else if (k === 'ArrowUp' || k === 'ArrowDown') { e.preventDefault(); a.mudarVolume(k === 'ArrowUp' ? 0.1 : -0.1); }
       else if (k === 'PageUp' || k === 'PageDown') { e.preventDefault(); if (c.live) a.trocarCanal(k === 'PageDown' ? 1 : -1); }
       else if (k === 'f' || k === 'F') c.alternarTelaCheia();
-      else if (k === 'm' || k === 'M') { player.muted = !player.muted; a.mudarVolume(0); }
+      else if (k === 'm' || k === 'M') a.alternarMudo();
       else if (k === 'n' || k === 'N') a.abrirProx();
       else if (k === 'i' || k === 'I') a.alternarDiag();
       else if ((k === 'p' || k === 'P') && ehPC) a.abrirJanelinha();
@@ -764,6 +780,7 @@ export default function Player() {
                   {agora ? <Text style={s.agora} numberOfLines={1}>Agora · {agora.titulo}</Text> : <Text style={s.agora}> </Text>}
                   {proximo ? <Text style={s.prox} numberOfLines={1}>A seguir · {hm(proximo.inicio)} · {proximo.titulo}</Text> : null}
                 </View>
+                {ehPC ? <VolumePC v={volApp.v} mudo={volApp.mudo} onMudar={(v) => { definirVolume(v); mostrarUi(); }} onMudo={alternarMudo} /> : null}
                 <Pilula icone="list" txt="Canais" onPress={() => { setPainel('lista'); mostrarUi(true); }} />
                 <Pilula icone="expand" txt="Tela" onPress={trocarAjuste} />
               </View>
@@ -783,6 +800,7 @@ export default function Player() {
                     <Pilula icone="speedometer-outline" txt={`${String(vel).replace('.', ',')}×`} onPress={() => { setPainel('vel'); mostrarUi(true); }} />
                     <Pilula icone="text" txt="Legendas" onPress={() => { setPainel('legendas'); mostrarUi(true); }} />
                     {faixa?.tipo === 'episode' ? <Pilula icone="list" txt="Episódios" onPress={() => { setPainel('lista'); mostrarUi(true); }} /> : null}
+                    {ehPC ? <VolumePC v={volApp.v} mudo={volApp.mudo} onMudar={(v) => { definirVolume(v); mostrarUi(); }} onMudo={alternarMudo} /> : null}
                   </View>
                   {faixa?.tipo === 'episode' && prox ? <Pilula icone="play-skip-forward" txt="Próximo episódio" direita onPress={() => setFaixa(avancar(1))} /> : null}
                 </View>
@@ -922,16 +940,35 @@ export default function Player() {
 
       {painel === 'lista' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { left: 0, width: 310 }]} onPress={() => {}}>
+          <Pressable style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]} onPress={() => {}}>
             <Text style={s.painelRot}>{live ? `${(faixa?.sub || 'CANAIS').toUpperCase()} · ${todas().length}` : `TEMPORADA ${faixa?.temporada} · ${todas().length} EPISÓDIOS`}</Text>
             <FlatList
               data={todas()}
               keyExtractor={(f, i) => f.url + i}
               initialScrollIndex={Math.max(0, indice() - 2)}
-              getItemLayout={(_, i) => ({ length: 47, offset: 47 * i, index: i })}
+              getItemLayout={(_, i) => (live ? { length: 47, offset: 47 * i, index: i } : { length: 92, offset: 92 * i, index: i })}
               contentContainerStyle={{ gap: 5, paddingTop: 10, paddingBottom: 30 }}
               renderItem={({ item: f, index: i }) => {
                 const on = i === indice();
+                // episódios: como na tela da série (imagem, nome, duração e sinopse)
+                if (!live) {
+                  const nome = (f.sub || '').split(' · ').slice(2).join(' · ') || f.sub || '';
+                  return (
+                    <Pressable onPress={() => ir(i)} style={[s.epLinha, on && { backgroundColor: COR.roxo }]}>
+                      <View style={s.epThumb}>
+                        {f.img ? <Image source={imgLeve(f.img, 'cena')} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={f.img} /> : <Ionicons name="play" size={18} color={COR.apagado} />}
+                        {on ? <View style={s.epTocando}><Ionicons name="volume-high" size={14} color="#FFF" /></View> : null}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <Text style={s.epNome} numberOfLines={1}>{f.episodio}. {nome}</Text>
+                          {f.dur ? <Text style={[s.epDur, on && { color: '#E6E0FF' }]}>{duracao(f.dur)}</Text> : null}
+                        </View>
+                        {f.sinopse ? <Text style={[s.epSin, on && { color: '#E6E0FF' }]} numberOfLines={2}>{f.sinopse}</Text> : on ? <Text style={[s.epSin, { color: '#E6E0FF' }]}>Tocando agora</Text> : null}
+                      </View>
+                    </Pressable>
+                  );
+                }
                 return (
                   <Pressable onPress={() => ir(i)} style={[s.linha, on && { backgroundColor: COR.roxo }]}>
                     <Text style={[s.linhaNum, on && { color: '#E6E0FF' }]}>{live ? f.item.num || i + 1 : f.episodio}</Text>
@@ -948,6 +985,21 @@ export default function Player() {
   );
 }
 
+// PC: volume só do app — clique no alto-falante = mudo; arraste a barrinha
+function VolumePC({ v, mudo, onMudar, onMudo }: { v: number; mudo: boolean; onMudar: (v: number) => void; onMudo: () => void }) {
+  const nivel = mudo ? 0 : v;
+  return (
+    <View style={[s.pilula, { paddingRight: 14, gap: 8 }]}>
+      <Pressable onPress={onMudo} hitSlop={8} accessibilityLabel={mudo ? 'Ligar o som' : 'Tirar o som'} testID="volume-mudo">
+        <Ionicons name={nivel === 0 ? 'volume-mute' : nivel < 0.5 ? 'volume-low' : 'volume-high'} size={16} color="#FFF" />
+      </Pressable>
+      <View style={{ width: 92 }} testID="volume-barra">
+        <Barra fracao={nivel} onArrastando={(f) => { if (f != null) onMudar(f); }} onSoltar={onMudar} />
+      </View>
+      <Text style={[s.pilulaTxt, { width: 26, textAlign: 'right' }]}>{Math.round(nivel * 100)}</Text>
+    </View>
+  );
+}
 function Pilula({ icone, txt, onPress, direita }: { icone: keyof typeof Ionicons.glyphMap; txt: string; onPress: () => void; direita?: boolean }) {
   return (
     <Pressable onPress={onPress} style={s.pilula}>
@@ -978,6 +1030,12 @@ const s = StyleSheet.create({
   previaTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
   diag: { position: 'absolute', left: 16, top: 70, padding: 10, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.75)', gap: 2 },
   diagTxt: { fontFamily: FONTE.texto, fontSize: 11.5, color: '#FFF' },
+  epLinha: { height: 87, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 7, borderRadius: 12, backgroundColor: COR.superficie2 },
+  epThumb: { width: 128, height: 72, borderRadius: 9, overflow: 'hidden', backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
+  epTocando: { position: 'absolute', left: 6, bottom: 6, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: COR.roxo },
+  epNome: { flex: 1, fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
+  epDur: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
+  epSin: { fontFamily: FONTE.texto, fontSize: 11, color: '#AEB4C2', lineHeight: 15, marginTop: 3 },
   rapido: { position: 'absolute', top: 18, alignSelf: 'center', height: 34, borderRadius: 17, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.6)' },
   rapidoTxt: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF' },
   cadeado: { position: 'absolute', alignSelf: 'center', bottom: 28, height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.95)' },
