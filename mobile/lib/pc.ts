@@ -12,6 +12,7 @@ type PontePC = {
   modoVideo?: () => Promise<string>;
   definirModoVideo?: (m: string) => Promise<boolean>;
   atualizacaoPendente?: () => Promise<boolean>;
+  procurarAtualizacao?: () => Promise<'pronta' | 'nada'>;
   aoAtualizacaoPronta?: (cb: () => void) => () => void;
   aplicarAtualizacao?: () => Promise<void>;
 };

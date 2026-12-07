@@ -28,6 +28,7 @@ app.setAppUserModelId('br.app.farias.nexotv');
 
 const CONFIG = () => path.join(app.getPath('userData'), 'janela.json');
 let win = null;
+const avisar = () => { if (win && !win.isDestroyed()) win.webContents.send('atualizacao-pronta'); };
 
 function lerConfig() { try { return JSON.parse(fs.readFileSync(CONFIG(), 'utf8')); } catch { return {}; } }
 function gravarConfig(c) { try { fs.writeFileSync(CONFIG(), JSON.stringify(c)); } catch { /* sem disco: ignora */ } }
@@ -93,7 +94,6 @@ app.whenReady().then(() => {
   });
   criarJanela();
   // procura telas novas no site 10 s depois de abrir e a cada 4 h
-  const avisar = () => { if (win && !win.isDestroyed()) win.webContents.send('atualizacao-pronta'); };
   setTimeout(() => atualizar.verificar(avisar), 10000);
   setInterval(() => atualizar.verificar(avisar), 4 * 3600e3);
 });
@@ -110,6 +110,7 @@ ipcMain.handle('definir-modo-video', (_e, m) => {
   return true;
 });
 ipcMain.handle('atualizacao-pendente', () => atualizar.pendente());
+ipcMain.handle('procurar-atualizacao', async () => { await atualizar.verificar(avisar); return atualizar.pendente() ? 'pronta' : 'nada'; });
 ipcMain.handle('aplicar-atualizacao', () => { if (atualizar.aplicar() && win) win.loadURL('app://nexo/'); });
 // diagnóstico do player (tecla I): o que a placa de vídeo está fazendo
 ipcMain.handle('gpu', async () => {

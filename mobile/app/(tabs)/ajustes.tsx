@@ -25,6 +25,14 @@ export default function Ajustes() {
   const aviso = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2500); };
   const [mpvSempre, setMpvSempre] = useState(sempreMpv());
   const [modoVid, setModoVid] = useState('');
+  const [versaoPC, setVersaoPC] = useState('');
+  useEffect(() => {
+    if (!pc) return;
+    Promise.all([pc.versao().catch(() => ''), fetch('/manifest.json').then((x) => x.json()).catch(() => null)]).then(([v, m]) => {
+      const d = m?.gerado ? new Date(m.gerado).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      setVersaoPC(`PC ${v}${d ? ` · telas de ${d}` : ''}`);
+    });
+  }, []);
   useEffect(() => { pc?.modoVideo?.().then(setModoVid).catch(() => {}); }, []);
   const mudar = async (k: 'autoProximo' | 'ocultarAdulto' | 'avisarEpisodios') => {
     // mostrar conteúdo adulto pede o PIN (se tiver)
@@ -44,7 +52,28 @@ export default function Ajustes() {
     setSalvando(false);
     if (r.ok) { setEstado('ok'); aviso('Backup salvo no site.'); } else aviso(r.msg || 'Não deu para salvar agora.');
   };
+  // PC: as telas vêm do site (desktop/atualizar.js); o motor 1.3+ procura na hora, os anteriores comparam com o site
+  const procurarPC = async () => {
+    setBuscando(true);
+    try {
+      if (await pc?.atualizacaoPendente?.()) { aviso('Atualização pronta. Abrindo a versão nova…'); await pc?.aplicarAtualizacao?.(); return; }
+      if (pc?.procurarAtualizacao) {
+        aviso('Procurando…');
+        if ((await pc.procurarAtualizacao()) === 'pronta') { aviso('Atualização baixada. Abrindo a versão nova…'); await pc.aplicarAtualizacao?.(); }
+        else aviso('O app já está na versão mais nova.');
+      } else {
+        const [local, site] = await Promise.all([
+          fetch('/manifest.json').then((x) => x.json()).catch(() => ({})),
+          fetch(`${SITE}/pc/app/manifest.json`, { cache: 'no-store' }).then((x) => x.json()),
+        ]);
+        if (!site?.gerado || site.gerado <= (local?.gerado || 0)) aviso('O app já está na versão mais nova.');
+        else aviso('Tem versão nova. Feche e abra o app: ela baixa sozinha e avisa quando estiver pronta.');
+      }
+    } catch { aviso('Sem conexão para procurar atualização.'); }
+    finally { setBuscando(false); }
+  };
   const procurarAtualizacao = async () => {
+    if (pc) return procurarPC();
     if (Platform.OS === 'web' || !Updates.isEnabled) return aviso('Atualizações só funcionam no app instalado.');
     setBuscando(true);
     try {
@@ -125,6 +154,8 @@ export default function Ajustes() {
                 <Ionicons name="open-outline" size={16} color={COR.texto2} /><Text style={[s.nome, { flex: 1, marginLeft: 8 }]}>Gerenciar listas no site</Text>
               </Pressable>
             </View>
+            {/* backup ainda não existe no PC (só no celular) */}
+            {pc ? null : <>
             <Text style={s.secao}>BACKUP NO SITE</Text>
             <View style={s.grupo}>
               <Pressable onPress={backupAgora} disabled={salvando} style={s.linha}>
@@ -139,11 +170,12 @@ export default function Ajustes() {
                 <View style={{ flex: 1 }}><Text style={s.nome}>Trazer de outro celular</Text><Text style={s.sub}>Use o ID e a senha do aparelho antigo</Text></View>
               </Pressable>
             </View>
+            </>}
             <Text style={s.secao}>SOBRE</Text>
             <View style={s.grupo}>
               <Pressable onPress={limparCache} style={s.linha}><Ionicons name="cloud-download-outline" size={16} color={COR.texto2} /><Text style={[s.nome, { flex: 1 }]}>Baixar o catálogo de novo</Text></Pressable>
               <Pressable onPress={procurarAtualizacao} disabled={buscando} style={[s.linha, s.div]}><Ionicons name="sparkles-outline" size={16} color={COR.texto2} /><Text style={[s.nome, { flex: 1 }]}>{buscando ? 'Procurando…' : 'Procurar atualização'}</Text></Pressable>
-              <View style={[s.linha, s.div]}><Text style={[s.nome, { flex: 1 }]}>Versão</Text><Text style={s.sub}>{Constants.expoConfig?.version}{quando}</Text></View>
+              <View style={[s.linha, s.div]}><Text style={[s.nome, { flex: 1 }]}>Versão</Text><Text style={s.sub}>{pc ? versaoPC : `${Constants.expoConfig?.version}${quando}`}</Text></View>
             </View>
           </View>
         </View>
