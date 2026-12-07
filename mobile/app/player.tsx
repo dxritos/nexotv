@@ -221,7 +221,7 @@ export default function Player() {
         }
       }
     });
-    const pl = player.addListener('playingChange', ({ isPlaying }) => setTocando(isPlaying));
+    const pl = player.addListener('playingChange', ({ isPlaying }) => { setTocando(isPlaying); setTimeout(() => mandarStatus(), 1500); }); // tocou/pausou: o painel fica sabendo na hora
     const ta = player.addListener('availableAudioTracksChange', () => escolherTrilhas());
     const tl = player.addListener('availableSubtitleTracksChange', () => escolherTrilhas());
     const fim = player.addListener('playToEnd', () => {
@@ -232,6 +232,21 @@ export default function Player() {
     });
     return () => { st.remove(); pl.remove(); fim.remove(); ta.remove(); tl.remove(); };
   }, [player, faixa, lista, autoProx]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Agora" no painel: antes ia 1 s depois de abrir (ainda carregando = "pausado") e só repetia a cada 60 s
+  const ultStatus = useRef<{ em: number; paused: boolean | null }>({ em: 0, paused: null });
+  const mandarStatus = () => {
+    const f = atual();
+    if (!f || saindo.current) return;
+    const paused = !player.playing && player.status === 'readyToPlay'; // carregando não é pausa
+    const ag = Date.now(), u = ultStatus.current;
+    if (u.paused === paused && ag - u.em < 55000) return;
+    if (ag - u.em < 3000) return; // no máximo um envio a cada 3 s
+    ultStatus.current = { em: ag, paused };
+    const vivo = f.tipo === 'live'; // canal ao vivo: sem tempo/duração (a "duração" era a janela do ao vivo)
+    status('player', { k: f.tipo, t: f.titulo, s: f.sub, pos: vivo ? 0 : Math.floor(player.currentTime || 0), dur: vivo ? 0 : Math.floor(player.duration || 0), paused });
+  };
+  useEffect(() => { ultStatus.current = { em: 0, paused: null }; }, [faixa?.url]);
 
   // relógio: posição na tela, salvar a cada 10 s, marcar visto, card do próximo episódio, status no painel
   useEffect(() => {
@@ -262,7 +277,7 @@ export default function Player() {
           if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); }
         }
       }
-      if (ciclo % 60 === 1) status('player', { k: faixa.tipo, t: faixa.titulo, s: faixa.sub, pos: Math.floor(p), dur: Math.floor(d), paused: !player.playing });
+      if (ciclo >= 3) mandarStatus(); // manda quando muda (tocando/pausado) e, parado no mesmo estado, a cada ~1 min
     }, 1000);
     return () => clearInterval(id);
   }, [player, faixa, lista, live]);
