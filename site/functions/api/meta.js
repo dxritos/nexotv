@@ -156,15 +156,17 @@ async function lookupSeason(env, title, year, season) {
 }
 
 // Listas prontas do TMDB (para as fileiras da Início quando o servidor da lista não traz nota/data):
-// ?lista=top_movie | top_tv | novos_movie | novos_tv | semana_movie | semana_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
-// semana_*: os mais vistos da semana no TMDB (Top 10 da semana no app; muda sozinho toda semana)
+// ?lista=top_movie | top_tv | novos_movie | novos_tv | semana_movie | semana_tv | br_movie | br_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
+// br_*: os mais populares nos streamings do Brasil agora (Top 10 Filmes / Top 10 Séries no app; muda sozinho)
+const STREAM_BR = { watch_region: 'BR', with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
 const LISTAS = {
   top_movie: '/movie/top_rated', top_tv: '/tv/top_rated',
   novos_movie: '/movie/now_playing', novos_tv: '/tv/on_the_air',
   semana_movie: '/trending/movie/week', semana_tv: '/trending/tv/week',
+  br_movie: ['/discover/movie', STREAM_BR], br_tv: ['/discover/tv', STREAM_BR],
 };
 async function listaTmdb(env, nome) {
-  const path = LISTAS[nome];
+  const [path, extra] = [].concat(LISTAS[nome] || []);
   if (!path) return fail('Lista inválida.');
   const d = await db(env);
   await d.prepare('CREATE TABLE IF NOT EXISTS meta_cache (k TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)').run();
@@ -174,7 +176,7 @@ async function listaTmdb(env, nome) {
   const titles = [];
   try {
     for (const page of [1, 2, 3, 4]) {
-      const r = await tmdb(env, path, { language: 'pt-BR', region: 'BR', page: String(page) });
+      const r = await tmdb(env, path, { language: 'pt-BR', region: 'BR', ...extra, page: String(page) });
       for (const x of r.results || []) titles.push([x.title || x.name, x.original_title || x.original_name].filter(Boolean));
     }
   } catch (e) { console.error(e); if (!titles.length) return fail('TMDB indisponível.', 502); }

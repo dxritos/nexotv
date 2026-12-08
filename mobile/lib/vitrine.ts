@@ -73,7 +73,7 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         // índice por nome: para achar na lista os títulos das listas do TMDB
         const porNome = new Map<string, Item>();
         for (const x of todos) { const k = norm(x.nome); if (k && !porNome.has(k)) porNome.set(k, x); }
-        const doTmdb = async (nomes: ('top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv')[]) => {
+        const doTmdb = async (nomes: ('top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv' | 'br_movie' | 'br_tv')[]) => {
           const listas = await Promise.all(nomes.map((n) => listaTmdb(n)));
           const achados: Item[] = [];
           // intercala filmes e séries, na ordem do TMDB
@@ -88,10 +88,11 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         let novos = todos.filter((x) => x.adicionado).sort((a, b) => (b.adicionado || 0) - (a.adicionado || 0)).slice(0, 20);
         if (novos.length < 5) novos = await doTmdb(['novos_movie', 'novos_tv']);
         if (novos.length >= 5) out.push({ id: 'novos', titulo: 'Adicionados recentemente', itens: novos });
-        // Top 10 da semana: os mais vistos da semana no TMDB que existem na lista (muda sozinho toda semana)
-        const top = (await doTmdb(['semana_movie', 'semana_tv'])).slice(0, 10);
-        if (top.length >= 5) out.push({ id: 'top10', titulo: 'Top 10 da semana', itens: top, top: true });
-        else {
+        // Top 10 Filmes / Top 10 Séries: os mais populares nos streamings do Brasil (TMDB) que existem na lista; muda sozinho
+        const [topF, topS] = await Promise.all([doTmdb(['br_movie']), doTmdb(['br_tv'])]);
+        if (topF.length >= 5) out.push({ id: 'top10f', titulo: 'Top 10 Filmes no Brasil', itens: topF.slice(0, 10), top: true });
+        if (topS.length >= 5) out.push({ id: 'top10s', titulo: 'Top 10 Séries no Brasil', itens: topS.slice(0, 10), top: true });
+        if (topF.length < 5 && topS.length < 5) {
           // poucos achados na lista: fica a fileira de mais bem avaliados, como antes
           let melhores = todos.filter((x) => (x.nota || 0) >= 7 && (x.nota || 0) <= 10).sort((a, b) => (b.nota || 0) - (a.nota || 0)).slice(0, 20);
           if (melhores.length < 5) melhores = await doTmdb(['top_movie', 'top_tv']);

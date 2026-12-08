@@ -52,7 +52,7 @@ export async function meta(tipo: 'movie' | 'tv', titulo: string): Promise<Meta> 
   catch { return { found: false }; }
 }
 /** listas prontas do TMDB (mais bem avaliados / lançamentos) — títulos para procurar na lista */
-export async function listaTmdb(nome: 'top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv'): Promise<string[][]> {
+export async function listaTmdb(nome: 'top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv' | 'br_movie' | 'br_tv'): Promise<string[][]> {
   const a = await aparelho();
   try { return (await getJson(`/api/meta?mac=${encodeURIComponent(a.mac)}&key=${a.key}&lista=${nome}`)).titles || []; }
   catch { return []; }
