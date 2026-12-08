@@ -118,7 +118,7 @@ export default function Catalogo({ tipo }: { tipo: 'vod' | 'series' }) {
     const u = tipo === 'vod' && lista ? urlDe(lista, item) : '';
     const kg = tipo === 'vod' ? chaveFilme(item.nome) : '';
     const p = u ? pos[u] || posG[kg] : undefined;
-    return <View style={{ flex: 1, paddingRight: 10, paddingBottom: 12 }}><Cartaz img={item.img} nome={item.nome} largura={largura} onPress={() => abrir(item)} favorito={favs.has(item.id)} visto={!!(u && (vis[u] || visG[kg]))} progresso={p && p.dur ? p.pos / p.dur : 0} /></View>;
+    return <View style={{ flex: 1, paddingRight: 10, paddingBottom: 12 }}><Cartaz img={item.img} nome={item.nome} largura={largura} onPress={() => abrir(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} favorito={favs.has(item.id)} visto={!!(u && (vis[u] || visG[kg]))} progresso={p && p.dur ? p.pos / p.dur : 0} /></View>;
   }, [tipo, lista, pos, vis, posG, visG, favs, largura]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

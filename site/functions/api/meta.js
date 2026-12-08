@@ -156,10 +156,12 @@ async function lookupSeason(env, title, year, season) {
 }
 
 // Listas prontas do TMDB (para as fileiras da Início quando o servidor da lista não traz nota/data):
-// ?lista=top_movie | top_tv | novos_movie | novos_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
+// ?lista=top_movie | top_tv | novos_movie | novos_tv | semana_movie | semana_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
+// semana_*: os mais vistos da semana no TMDB (Top 10 da semana no app; muda sozinho toda semana)
 const LISTAS = {
   top_movie: '/movie/top_rated', top_tv: '/tv/top_rated',
   novos_movie: '/movie/now_playing', novos_tv: '/tv/on_the_air',
+  semana_movie: '/trending/movie/week', semana_tv: '/trending/tv/week',
 };
 async function listaTmdb(env, nome) {
   const path = LISTAS[nome];

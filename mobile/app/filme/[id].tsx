@@ -16,7 +16,7 @@ import { tocar } from '@/lib/fila';
 import { duracao, imgLeve, nota, restam } from '@/lib/formato';
 import { meta } from '@/lib/site';
 import { filme, urlDe, type InfoFilme } from '@/lib/xtream';
-import { COR, FONTE, RAIO } from '@/lib/tema';
+import { COR, FONTE, RAIO, tom } from '@/lib/tema';
 
 export default function Filme() {
   const p = useLocalSearchParams<{ id: string; nome: string; img: string; ext: string }>();
@@ -110,13 +110,6 @@ export default function Filme() {
       <Trailer url={info.trailer} titulo={p.nome} aberto={verTrailer} onFechar={() => setVerTrailer(false)} />
     </View>
   );
-}
-
-/** cor da capa com transparência; clareada demais (amarelo, branco) é escurecida para o texto branco continuar legível */
-function tom(hex: string, a: number) {
-  const n = parseInt(hex.slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  const k = Math.min(1, 190 / Math.max(1, ...c));
-  return `rgba(${c.map((v) => Math.round(v * k)).join(',')},${a})`;
 }
 
 const s = StyleSheet.create({

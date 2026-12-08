@@ -16,6 +16,13 @@ export const COR = {
   amarelo: '#FFC533',
 } as const;
 
+/** cor (#rrggbb) com transparência; clara demais (amarelo, branco) é escurecida para o texto branco continuar legível */
+export function tom(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const k = Math.min(1, 190 / Math.max(1, ...c));
+  return `rgba(${c.map((v) => Math.round(v * k)).join(',')},${a})`;
+}
+
 export const ESPACO = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
 export const RAIO = { sm: 10, md: 14, lg: 18, xl: 22, pilula: 999 } as const;
 

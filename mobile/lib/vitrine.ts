@@ -1,4 +1,5 @@
-// Fileiras da Início: adicionados recentemente, mais bem avaliados e "Porque você assistiu X" (TMDB).
+// Início: destaque (lançamento da semana com melhor nota), fileiras de adicionados recentemente, Top 10 da semana
+// (ou mais bem avaliados) e "Porque você assistiu X" (TMDB).
 // O catálogo é montado aos poucos em segundo plano (sem travar) e só no Wi-Fi, para não gastar dados móveis.
 import { esconderAdulto } from './pin';
 import * as Network from 'expo-network';
@@ -9,7 +10,9 @@ import { listaTmdb, meta } from './site';
 import { adulto, catalogoCompleto, categorias, completoNaMemoria } from './xtream';
 import { listaLeve } from './rastro';
 
-export type Fileira = { id: string; titulo: string; itens: Item[] };
+export type Fileira = { id: string; titulo: string; itens: Item[]; top?: boolean }; // top: Top 10 numerado
+/** banner do topo da Início */
+export type Destaque = { item: Item; sinopse: string; nota: number; ano: string; duracao: number; genero: string; fundo: string; cor: string };
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 async function podeBaixar() {
@@ -20,6 +23,7 @@ async function podeBaixar() {
 export type EstadoVitrine = '' | 'montando' | 'pronto' | 'semWifi';
 export function useVitrine(lista: Lista | null, rec: Recente[]) {
   const [fileiras, setFileiras] = useState<Fileira[]>([]);
+  const [destaque, setDestaque] = useState<Destaque | null>(null);
   const [estado, setEstado] = useState<EstadoVitrine>('');
   const estadoRef = useRef<EstadoVitrine>('');
   estadoRef.current = estado;
@@ -60,7 +64,7 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         // índice por nome: para achar na lista os títulos das listas do TMDB
         const porNome = new Map<string, Item>();
         for (const x of todos) { const k = norm(x.nome); if (k && !porNome.has(k)) porNome.set(k, x); }
-        const doTmdb = async (nomes: ('top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv')[]) => {
+        const doTmdb = async (nomes: ('top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv')[]) => {
           const listas = await Promise.all(nomes.map((n) => listaTmdb(n)));
           const achados: Item[] = [];
           // intercala filmes e séries, na ordem do TMDB
@@ -75,9 +79,27 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         let novos = todos.filter((x) => x.adicionado).sort((a, b) => (b.adicionado || 0) - (a.adicionado || 0)).slice(0, 20);
         if (novos.length < 5) novos = await doTmdb(['novos_movie', 'novos_tv']);
         if (novos.length >= 5) out.push({ id: 'novos', titulo: 'Adicionados recentemente', itens: novos });
-        let melhores = todos.filter((x) => (x.nota || 0) >= 7 && (x.nota || 0) <= 10).sort((a, b) => (b.nota || 0) - (a.nota || 0)).slice(0, 20);
-        if (melhores.length < 5) melhores = await doTmdb(['top_movie', 'top_tv']);
-        if (melhores.length >= 5) out.push({ id: 'melhores', titulo: 'Mais bem avaliados', itens: melhores });
+        // Top 10 da semana: os mais vistos da semana no TMDB que existem na lista (muda sozinho toda semana)
+        const top = (await doTmdb(['semana_movie', 'semana_tv'])).slice(0, 10);
+        if (top.length >= 5) out.push({ id: 'top10', titulo: 'Top 10 da semana', itens: top, top: true });
+        else {
+          // poucos achados na lista: fica a fileira de mais bem avaliados, como antes
+          let melhores = todos.filter((x) => (x.nota || 0) >= 7 && (x.nota || 0) <= 10).sort((a, b) => (b.nota || 0) - (a.nota || 0)).slice(0, 20);
+          if (melhores.length < 5) melhores = await doTmdb(['top_movie', 'top_tv']);
+          if (melhores.length >= 5) out.push({ id: 'melhores', titulo: 'Mais bem avaliados', itens: melhores });
+        }
+        // destaque: filme que entrou na lista nos últimos 7 dias com a melhor nota (sem nota: o mais novo);
+        // o servidor não informa a data: o 1º lançamento do TMDB (nos cinemas agora) que existe na lista
+        const semana = Date.now() / 1000 - 7 * 86400;
+        const daSemana = vod.filter((x) => ok(x) && (x.adicionado || 0) >= semana)
+          .sort((a, b) => ((b.nota || 0) <= 10 ? b.nota || 0 : 0) - ((a.nota || 0) <= 10 ? a.nota || 0 : 0) || (b.adicionado || 0) - (a.adicionado || 0));
+        const escolhido = daSemana[0] || (await doTmdb(['novos_movie'])).find((x) => x.tipo === 'vod');
+        let dest: Destaque | null = null;
+        if (escolhido) {
+          const m = await meta('movie', escolhido.nome);
+          if (m.found && (m.backdrop || m.cor)) dest = { item: escolhido, sinopse: m.overview || '', nota: (escolhido.nota || 0) <= 10 && escolhido.nota ? escolhido.nota : m.rating || 0, ano: m.year || '', duracao: (m.runtime || 0) * 60, genero: m.genres || '', fundo: m.backdrop || '', cor: m.cor || '' };
+        }
+        if (vivo) setDestaque(dest);
         if (ultimo) {
           const m = await meta(ultimo.item.tipo === 'vod' ? 'movie' : 'tv', ultimo.titulo);
           const base = ultimo.item.tipo === 'vod' ? vod : series;
@@ -98,5 +120,5 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
     return () => { vivo = false; clearTimeout(t); };
   }, [lista, chaveUltimo, rede]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { fileiras, estado };
+  return { fileiras, estado, destaque };
 }

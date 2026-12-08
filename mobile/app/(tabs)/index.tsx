@@ -1,5 +1,5 @@
 // Início (deitado): saudação + frase que muda, busca, data/hora e o (i) da lista;
-// cards com as artes da TV e "Continuar assistindo".
+// destaque da semana, "Continuar assistindo" e as fileiras (Top 10 da semana numerado).
 import ListaH from '@/components/ListaH';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -9,10 +9,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Network from 'expo-network';
 import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Cartaz } from '@/components/ui';
+import { Cartaz, notaTxt } from '@/components/ui';
 import { depois, posicoes, recentes, removerRecente, type Item, type Posicao, type Recente } from '@/lib/armazem';
 import { useDownloads } from '@/lib/downloads';
-import { useVitrine } from '@/lib/vitrine';
+import { useVitrine, type Destaque as TDestaque } from '@/lib/vitrine';
 import { semAdulto } from '@/lib/semAdulto';
 import { chaveEp, chaveFilme, migrarHistorico, posicoesG, recentesG, removerRecenteG, type RecenteG } from '@/lib/historico';
 import { marcasDaLista, useDisponiveis } from '@/lib/disponivel';
@@ -22,11 +22,11 @@ import { telasEmUso } from '@/lib/telas';
 import { useTotais } from '@/lib/contagem';
 import { useApp } from '@/lib/contexto';
 import { tocar } from '@/lib/fila';
-import { restam } from '@/lib/formato';
+import { duracao, imgLeve, restam } from '@/lib/formato';
 import { dataCurta, frase, hora, saudacao } from '@/lib/frases';
 import { status } from '@/lib/site';
 import { conta, contaDa } from '@/lib/xtream';
-import { COR, FONTE, RAIO } from '@/lib/tema';
+import { COR, FONTE, RAIO, tom } from '@/lib/tema';
 
 type Conta = { exp: number; ativas: number; max: number; ok: boolean } | null;
 const n = (x?: number) => (x == null ? '…' : x.toLocaleString('pt-BR'));
@@ -48,7 +48,7 @@ export default function Inicio() {
   const [offline, setOffline] = useState(false);
   const { itens: downs } = useDownloads();
   const prontos = downs.filter((d) => d.estado === 'pronto').length;
-  const { fileiras, estado: estadoVitrine } = useVitrine(lista, rec);
+  const { fileiras, estado: estadoVitrine, destaque } = useVitrine(lista, rec);
   // títulos vistos em outra lista: acha o mesmo na lista atual (ou mostra como indisponível)
   const achados = useDisponiveis(lista, rec);
   const daqui = (r: RecenteG) => r.origem === lista?.id;
@@ -148,6 +148,9 @@ export default function Inicio() {
       <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} scrollEventThrottle={64} onScroll={(e) => { const r = e.nativeEvent.contentOffset.y > 4; if (r !== rolou) setRolou(r); }}>
 
+      {/* lançamento da semana com melhor nota; "Continuar assistindo" logo abaixo */}
+      {destaque && lista ? <Destaque d={destaque} onAssistir={() => { const it = destaque.item; tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0); router.push('/player'); }} onDetalhes={() => abrirItem(destaque.item)} /> : null}
+
       {continuar.length ? (
         <>
           <Text style={s.secao}>Continuar assistindo</Text>
@@ -210,7 +213,7 @@ export default function Inicio() {
       ) : null}
 
       {dep.length ? <Fileira titulo="Assistir depois" itens={dep} onPress={abrirItem} /> : null}
-      {fileiras.map((f) => <Fileira key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} />)}
+      {fileiras.map((f) => (f.top ? <Top10 key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} /> : <Fileira key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} />))}
       {estadoVitrine === 'montando' ? (
         <View style={s.dica}><ActivityIndicator size="small" color={COR.roxoClaro} /><Text style={s.dicaTxt}>Montando sugestões para você… na primeira vez leva alguns minutos.</Text></View>
       ) : estadoVitrine === 'semWifi' && !fileiras.length ? (
@@ -266,12 +269,73 @@ function Fileira({ titulo, itens, onPress }: { titulo: string; itens: Item[]; on
       <Text style={s.secao} numberOfLines={1}>{titulo}</Text>
       <ListaH data={itens} keyExtractor={(x) => x.tipo + x.id}
         contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }} initialNumToRender={8}
-        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} />} />
+        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />} />
     </>
   );
 }
 
+// Top 10 da semana: número grande atrás de cada pôster
+function Top10({ titulo, itens, onPress }: { titulo: string; itens: Item[]; onPress: (it: Item) => void }) {
+  return (
+    <>
+      <Text style={s.secao} numberOfLines={1}>{titulo}</Text>
+      <ListaH data={itens} keyExtractor={(x) => 'top' + x.tipo + x.id}
+        contentContainerStyle={{ gap: 6, paddingHorizontal: 20 }} initialNumToRender={6}
+        renderItem={({ item, index }) => (
+          <View style={s.topItem}>
+            <Text style={[s.topNum, index === 9 && { letterSpacing: -10 }]}>{index + 1}</Text>
+            <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />
+          </View>
+        )} />
+    </>
+  );
+}
+
+// Banner do topo: imagem de fundo (ou a cor da capa), nota, sinopse curta, Assistir e Detalhes
+function Destaque({ d, onAssistir, onDetalhes }: { d: TDestaque; onAssistir: () => void; onDetalhes: () => void }) {
+  const linha = [d.ano, d.duracao ? duracao(d.duracao) : '', d.genero].filter(Boolean).join('  ·  ');
+  const nt = notaTxt(d.nota);
+  return (
+    <View style={s.dest}>
+      {d.fundo ? <Image source={imgLeve(d.fundo, 'fundo')} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+        : <LinearGradient colors={[tom(d.cor, 0.15), tom(d.cor, 0.65)]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
+      <LinearGradient colors={['rgba(8,9,13,0.95)', 'rgba(8,9,13,0.6)', 'rgba(8,9,13,0)']} locations={[0.2, 0.55, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+      <View style={s.destIn}>
+        <Text style={s.destRot}>LANÇAMENTO DA SEMANA</Text>
+        <Text style={s.destTit} numberOfLines={1}>{d.item.nome.replace(/\s*\(\d{4}\)\s*$/, '')}</Text>
+        <View style={s.destMeta}>
+          {nt ? <Text style={s.destNota}>★ {nt}</Text> : null}
+          {linha ? <Text style={s.destLinha} numberOfLines={1}>{linha}</Text> : null}
+        </View>
+        {d.sinopse ? <Text style={s.destSin} numberOfLines={3}>{d.sinopse}</Text> : null}
+        <View style={s.destBotoes}>
+          <Pressable onPress={onAssistir} style={({ pressed }) => [s.destBtn, { backgroundColor: '#FFF' }, pressed && { opacity: 0.8 }]}>
+            <Ionicons name="play" size={14} color="#0B0B0C" /><Text style={[s.destBtnTxt, { color: '#0B0B0C' }]}>Assistir</Text>
+          </Pressable>
+          <Pressable onPress={onDetalhes} style={({ pressed }) => [s.destBtn, pressed && { opacity: 0.8 }]}>
+            <Ionicons name="information-circle-outline" size={16} color="#FFF" /><Text style={s.destBtnTxt}>Detalhes</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  dest: { height: 196, marginHorizontal: 20, marginTop: 14, borderRadius: 16, overflow: 'hidden', backgroundColor: COR.superficie2 },
+  destIn: { position: 'absolute', left: 18, top: 16, bottom: 14, width: '55%', justifyContent: 'center' },
+  destRot: { fontFamily: FONTE.titulo, fontSize: 10, color: COR.roxoClaro, letterSpacing: 0.6 },
+  destTit: { fontFamily: FONTE.titulo, fontSize: 21, color: COR.texto, marginTop: 1 },
+  destMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 3 },
+  destNota: { fontFamily: FONTE.titulo, fontSize: 11.5, color: COR.amarelo },
+  destLinha: { fontFamily: FONTE.texto, fontSize: 11, color: COR.texto2, flexShrink: 1 },
+  destSin: { fontFamily: FONTE.texto, fontSize: 11.5, color: COR.texto2, lineHeight: 16, marginTop: 7 },
+  destBotoes: { flexDirection: 'row', gap: 8, marginTop: 11 },
+  destBtn: { height: 32, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.14)' },
+  destBtnTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
+  topItem: { flexDirection: 'row', alignItems: 'flex-end' },
+  topNum: { fontFamily: FONTE.titulo, fontSize: 96, lineHeight: 104, color: COR.fundo, marginRight: -16, marginBottom: 6, letterSpacing: -6,
+    textShadowColor: 'rgba(170,176,196,0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 2 },
   dica: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, marginTop: 16 },
   dicaTxt: { fontFamily: FONTE.texto, fontSize: 11.5, color: COR.mudo },
   esmaece: { position: 'absolute', top: 0, left: 0, right: 0, height: 16 },

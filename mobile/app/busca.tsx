@@ -60,7 +60,7 @@ export default function Busca() {
     <View style={{ marginTop: 14 }}>
       <Text style={s.secao}>{titulo} <Text style={s.cont}>{dados.length}</Text></Text>
       <ListaH data={dados} keyExtractor={(x) => x.tipo + x.id} contentContainerStyle={{ gap: 10 }}
-        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={largura} onPress={() => abrir(item)} />} />
+        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={largura} onPress={() => abrir(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />} />
     </View>
   ) : null;
 
