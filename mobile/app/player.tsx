@@ -16,9 +16,9 @@ import { CHEIO } from '@/lib/pc';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
-import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
+import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, removerRecente, type Prefs } from '@/lib/armazem';
 import { abrirMini, fecharMini, miniAtual } from '@/lib/mini';
-import { chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, salvarPosicaoG } from '@/lib/historico';
+import { chaveBase, chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, removerRecenteG, salvarPosicaoG } from '@/lib/historico';
 import { useApp } from '@/lib/contexto';
 import { arquivoDe } from '@/lib/downloads';
 import { agoraEProximo, epgDe, hm } from '@/lib/epg';
@@ -167,6 +167,16 @@ export default function Player() {
   useEffect(() => { mostrarUi(); return () => { if (esconder.current) clearTimeout(esconder.current); }; }, [mostrarUi]);
 
   const avisar = (t: string) => { setAviso(t); setTimeout(() => setAviso(''), 1500); };
+  // chegou nos créditos/fim: marca visto; filme sai do "Continuar assistindo"; série só no último episódio dela
+  const tirouDoContinuar = useRef('');
+  const terminou = (f: Faixa) => {
+    if (!lista) return;
+    marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f));
+    if (tirouDoContinuar.current === f.url || !(f.tipo === 'vod' || (f.tipo === 'episode' && f.ultimoDaSerie))) return;
+    tirouDoContinuar.current = f.url;
+    const r = { item: f.item, titulo: f.titulo, url: f.url, serieId: f.serieId, em: 0 };
+    removerRecente(lista.id, r); removerRecenteG(chaveBase(r));
+  };
 
   // ao trocar de faixa: posição salva, "continuar assistindo", favorito
   useEffect(() => {
@@ -240,7 +250,7 @@ export default function Player() {
     const tl = player.addListener('availableSubtitleTracksChange', () => escolherTrilhas());
     const fim = player.addListener('playToEnd', () => {
       if (!lista || !faixa) return;
-      { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); }
+      terminou(faixa);
       guardarPosicao(lista.id, faixa.url, 0, 0); salvarPosicaoG(chaveFaixa(faixa), 0, 0);
       if (faixa.tipo === 'episode' && proxima() && autoProx) setFaixa(avancar(1)); else sair();
     });
@@ -279,7 +289,7 @@ export default function Player() {
         // créditos marcados na base: o card do próximo episódio aparece quando eles começam
         const mc = marcasRef.current?.credits;
         if (mc && mc[0] > d * 0.7 && mc[0] < d) cred = Math.max(20, d - mc[0]);
-        if (d - p <= cred) { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); }
+        if (d - p <= cred) terminou(faixa);
         if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => (c === '' ? 'mostrar' : c));
       }
       if (live && ciclo % 30 === 0) setTick((t) => t + 1);
@@ -435,7 +445,7 @@ export default function Player() {
     if (lista && !live && r.pos) {
       const p0 = Math.floor(r.pos), d0 = Math.floor(r.dur || 0);
       guardarPosicao(lista.id, f.url, p0, d0); salvarPosicaoG(chaveFaixa(f), p0, d0);
-      if (d0 > 0 && d0 - p0 < 120) { marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f)); }
+      if (d0 > 0 && d0 - p0 < 120) terminou(f);
     }
     status('home', null);
     soltarTela();
@@ -857,7 +867,7 @@ export default function Player() {
           <Text style={s.cardTit} numberOfLines={1}>{prox.sub}</Text>
           <Text style={s.cardSub}>{dur - pos > 60 ? 'Créditos a seguir' : `Começa em ${Math.ceil(dur - pos)} s`}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { if (lista && faixa) { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); } setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { if (lista && faixa) terminou(faixa); setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setCardProx('fechado')}><Text style={s.cardBtnTxt}>Ver créditos</Text></Pressable>
           </View>
         </View>

@@ -184,7 +184,7 @@ export function trailerDe(v: unknown) {
   return /^[\w-]{8,15}$/.test(t) ? `https://www.youtube.com/watch?v=${t}` : '';
 }
 
-export type Episodio = { id: string; num: string; nome: string; sinopse: string; img: string; dur: number; url: string };
+export type Episodio = { id: string; num: string; nome: string; sinopse: string; img: string; dur: number; url: string; adicionado?: number };
 export type InfoSerie = { trailer: string; sinopse: string; ano: string; genero: string; capa: string; fundo: string; temporadas: { num: string; eps: Episodio[] }[] };
 
 export async function serie(l: Lista, id: string): Promise<InfoSerie> {
@@ -204,6 +204,7 @@ export async function serie(l: Lista, id: string): Promise<InfoSerie> {
       img: String(e.info?.movie_image || ''),
       dur: Number(e.info?.duration_secs) || 0,
       url: `${c.base}/series/${u}/${e.id}.${e.container_extension || 'mp4'}`,
+      adicionado: Number(e.added) || 0,
     })),
   })).filter((t) => t.eps.length);
   const fundo = Array.isArray(info.backdrop_path) ? String(info.backdrop_path[0] || '') : '';

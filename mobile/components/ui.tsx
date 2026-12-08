@@ -120,7 +120,7 @@ export const ehNovo = (adicionado?: number) => !!adicionado && Date.now() - (adi
 export const notaTxt = (n?: number) => (n && n > 0 && n <= 10 ? (Math.round(n * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '');
 
 // Pôster 2:3 com selos (novo, nota, favorito, assistido, progresso)
-export const Cartaz = memo(function Cartaz({ img, nome, largura, onPress, visto, progresso, favorito, nota, adicionado, serie }: { img: string; nome: string; largura: number; onPress: () => void; visto?: boolean; progresso?: number; favorito?: boolean; nota?: number; adicionado?: number; serie?: boolean }) {
+export const Cartaz = memo(function Cartaz({ img, nome, largura, onPress, visto, progresso, favorito, nota, adicionado, serie, selo }: { img: string; nome: string; largura: number; onPress: () => void; visto?: boolean; progresso?: number; favorito?: boolean; nota?: number; adicionado?: number; serie?: boolean; selo?: string }) {
   const alt = largura * 1.5;
   const nt = visto ? '' : notaTxt(nota);
   const novo = !visto && ehNovo(adicionado);
@@ -131,7 +131,8 @@ export const Cartaz = memo(function Cartaz({ img, nome, largura, onPress, visto,
         {visto ? <View style={s.vistoMask}><Text style={s.vistoTxt}>Assistido</Text></View> : null}
         {/* filme novo: faixa no canto de cima; série com episódio novo: faixa embaixo (não briga com a nota) */}
         {novo && !serie ? <View style={s.novo}><Text style={s.novoTxt}>NOVO</Text></View> : null}
-        {novo && serie ? <View style={s.epNovo}><Text style={s.novoTxt} numberOfLines={1}>EPISÓDIO NOVO</Text></View> : null}
+        {selo ? <View style={s.epNovo}><Text style={s.novoTxt} numberOfLines={1}>{selo}</Text></View>
+          : novo && serie ? <View style={s.epNovo}><Text style={s.novoTxt} numberOfLines={1}>EPISÓDIO NOVO</Text></View> : null}
         {favorito || nt ? (
           <View style={s.selos}>
             {favorito ? <Ionicons name="star" size={15} color={COR.amarelo} /> : null}
@@ -145,7 +146,7 @@ export const Cartaz = memo(function Cartaz({ img, nome, largura, onPress, visto,
       <Text style={s.cartazNome} numberOfLines={1}>{nome}</Text>
     </Pressable>
   );
-}, (a, b) => a.img === b.img && a.nome === b.nome && a.largura === b.largura && a.visto === b.visto && a.progresso === b.progresso && a.favorito === b.favorito && a.nota === b.nota && a.adicionado === b.adicionado && a.serie === b.serie);
+}, (a, b) => a.img === b.img && a.nome === b.nome && a.largura === b.largura && a.visto === b.visto && a.progresso === b.progresso && a.favorito === b.favorito && a.nota === b.nota && a.adicionado === b.adicionado && a.serie === b.serie && a.selo === b.selo);
 
 export function Vinheta({ altura = 120, style }: { altura?: number; style?: ViewStyle }) {
   return <LinearGradient pointerEvents="none" colors={['rgba(8,9,13,0)', 'rgba(8,9,13,0.85)']} style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, height: altura }, style]} />;

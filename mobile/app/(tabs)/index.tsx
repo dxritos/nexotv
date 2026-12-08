@@ -14,7 +14,7 @@ import { depois, posicoes, recentes, removerRecente, type Item, type Posicao, ty
 import { useDownloads } from '@/lib/downloads';
 import { useVitrine, type Destaque as TDestaque } from '@/lib/vitrine';
 import { semAdulto } from '@/lib/semAdulto';
-import { chaveEp, chaveFilme, migrarHistorico, posicoesG, recentesG, removerRecenteG, type RecenteG } from '@/lib/historico';
+import { chaveEp, chaveFilme, migrarHistorico, posicoesG, recentesG, removerRecenteG, vistosG, type RecenteG } from '@/lib/historico';
 import { marcasDaLista, useDisponiveis } from '@/lib/disponivel';
 import { migrarMarcas } from '@/lib/historico';
 import { urlDe } from '@/lib/xtream';
@@ -37,6 +37,7 @@ export default function Inicio() {
   const ins = useSafeAreaInsets(); // câmera/bordas do celular deitado
   const [rec, setRec] = useState<RecenteG[]>([]);
   const [posG, setPosG] = useState<Record<string, Posicao>>({});
+  const [visG, setVisG] = useState<Record<string, 1>>({});
   const [pos, setPos] = useState<Record<string, Posicao>>({});
   const [ct, setCt] = useState<Conta>(null);
   const [agora, setAgora] = useState(new Date());
@@ -54,16 +55,22 @@ export default function Inicio() {
   // títulos vistos em outra lista: acha o mesmo na lista atual (ou mostra como indisponível)
   const achados = useDisponiveis(lista, rec);
   const daqui = (r: RecenteG) => r.origem === lista?.id;
-  const continuar = rec.filter((r) => daqui(r) || achados[r.base]);
-  const indisponiveis = rec.filter((r) => !daqui(r) && achados[r.base] === null);
   const progresso = (r: RecenteG) => (daqui(r) ? pos[r.url] : undefined) || posG[r.item.tipo === 'series' ? chaveEp(r.titulo, r.temporada, r.episodio) : chaveFilme(r.titulo)];
+  // filme visto até os créditos (antes de sair sozinho do histórico): não aparece; revendo pela metade, volta
+  const terminado = (r: RecenteG) => {
+    if (r.item.tipo !== 'vod' || !visG[chaveFilme(r.titulo)]) return false;
+    const p = progresso(r);
+    return !p || !p.dur || p.dur - p.pos <= Math.max(180, p.dur * 0.05);
+  };
+  const continuar = rec.filter((r) => (daqui(r) || achados[r.base]) && !terminado(r));
+  const indisponiveis = rec.filter((r) => !daqui(r) && achados[r.base] === null && !terminado(r));
 
   useEffect(() => { const t = setInterval(() => { setAgora(new Date()); setTxt(frase()); }, 30000); return () => clearInterval(t); }, []);
   useFocusEffect(useCallback(() => {
     status('home', null);
     setTxt(frase());
     if (!lista) return;
-    migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)).then(setRec); posicoesG().then(setPosG); });
+    migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)).then(setRec); posicoesG().then(setPosG); vistosG().then(setVisG); });
     posicoes(lista.id).then(setPos);
     migrarMarcas(listas).then(() => depois(lista.id)).then((d) => marcasDaLista(lista, 'g_depois', d, ['vod', 'series'], (it) => semAdulto(it, listas, (x) => ({ item: x, lista: lista.id }), true).then(setDep))); // Início: nunca adulto
     // Conexões: telas abertas pelo NexoTV agora (o "em uso" do provedor costuma ficar em 0 ou desatualizado)
@@ -215,7 +222,7 @@ export default function Inicio() {
       ) : null}
 
       {dep.length ? <Fileira titulo="Assistir depois" itens={dep} onPress={abrirItem} /> : null}
-      {fileiras.map((f) => (f.top ? <Top10 key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} /> : <Fileira key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} />))}
+      {fileiras.map((f) => (f.top ? <Top10 key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} /> : <Fileira key={f.id} titulo={f.titulo} itens={f.itens} selos={f.selos} onPress={abrirItem} />))}
       {montando ? <FileirasCinza aviso={estadoVitrine === 'montando'} /> : estadoVitrine === 'semWifi' && !fileiras.length ? (
         <View style={s.dica}><Ionicons name="wifi" size={14} color={COR.mudo} /><Text style={s.dicaTxt}>Conecte no Wi-Fi para ver sugestões (lançamentos e mais bem avaliados).</Text></View>
       ) : null}
@@ -263,13 +270,13 @@ function Campo({ k, v, cor }: { k: string; v: string; cor?: string }) {
   return <View style={{ width: '50%', marginTop: 10 }}><Text style={s.campoK}>{k}</Text><Text style={[s.campoV, cor ? { color: cor } : null]} numberOfLines={1}>{v}</Text></View>;
 }
 
-function Fileira({ titulo, itens, onPress }: { titulo: string; itens: Item[]; onPress: (it: Item) => void }) {
+function Fileira({ titulo, itens, selos, onPress }: { titulo: string; itens: Item[]; selos?: Record<string, string>; onPress: (it: Item) => void }) {
   return (
     <>
       <Text style={s.secao} numberOfLines={1}>{titulo}</Text>
       <ListaH data={itens} keyExtractor={(x) => x.tipo + x.id}
         contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }} initialNumToRender={8}
-        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />} />
+        renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} selo={selos?.[String(item.id)]} />} />
     </>
   );
 }

@@ -1045,7 +1045,7 @@ function grafico(w, dias) {
     barras += `<div class="bar${seg ? '' : ' zero'}" title="${esc(rotuloDia(dia, w.hoje))}: ${esc(tempoVisto(seg))}"><span class="bar-v">${seg && dias <= 14 ? esc(tempoVisto(seg)) : ''}</span><i data-h="${Math.max(seg ? 3 : 0, Math.round((seg / max) * 100))}"></i><em>${esc(rot)}</em></div>`;
   }
   const total = w.porDia.reduce((a, x) => a + x.seg, 0);
-  return total ? `<div class="chart c${dias > 31 ? 'l' : dias > 7 ? 'm' : 's'}">${barras}</div>` : '<p class="empty">Nada assistido nesse período.</p>';
+  return total || w.porDia.length ? `<div class="chart c${dias > 31 ? 'l' : dias > 7 ? 'm' : 's'}">${barras}</div>` : '<p class="empty">Nada assistido nesse período.</p>';
 }
 function rankTitulos(topo) {
   if (!topo.length) return '<p class="empty">Nada assistido nesse período.</p>';

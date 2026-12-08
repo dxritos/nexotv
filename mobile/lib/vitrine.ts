@@ -6,11 +6,12 @@ import { useEffect, useRef, useState } from 'react';
 import { InteractionManager, Platform } from 'react-native';
 import { lerPrefs, type Item, type Lista, type Recente } from './armazem';
 import { listaTmdb, meta } from './site';
-import { adulto, catalogoCompleto, categorias, completoNaMemoria } from './xtream';
+import { adulto, catalogoCompleto, categorias, completoNaMemoria, serie as infoSerie } from './xtream';
+import { chaveEp, vistosG } from './historico';
 // REGRA: nada adulto na Início, nunca (com ou sem "Ocultar categorias adultas"): confere nome E categoria de cada título
 import { listaLeve } from './rastro';
 
-export type Fileira = { id: string; titulo: string; itens: Item[]; top?: boolean }; // top: Top 10 numerado
+export type Fileira = { id: string; titulo: string; itens: Item[]; top?: boolean; selos?: Record<string, string> }; // top: Top 10 numerado; selos: texto na faixa do pôster (id → "T2 · E5")
 /** banner do topo da Início */
 export type Destaque = { item: Item; sinopse: string; nota: number; ano: string; duracao: number; genero: string; fundo: string; cor: string };
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -36,6 +37,9 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
     return () => sub.remove();
   }, []);
   const chaveUltimo = ultimo ? `${ultimo.item.tipo}:${ultimo.serieId || ultimo.item.id}` : '';
+  // séries que a pessoa assistiu nesta lista (para a fileira "Novos episódios")
+  const seriesVistas = [...new Set(rec.filter((r) => r.item.tipo === 'series' && (r as Recente & { origem?: number }).origem === lista?.id).map((r) => String(r.serieId || r.item.id)))].slice(0, 12);
+  const chaveSeries = seriesVistas.join(',');
 
   useEffect(() => {
     if (!lista) return;
@@ -88,6 +92,31 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         let novos = todos.filter((x) => x.adicionado).sort((a, b) => (b.adicionado || 0) - (a.adicionado || 0)).slice(0, 20);
         if (novos.length < 5) novos = await doTmdb(['novos_movie', 'novos_tv']);
         if (novos.length >= 5) out.push({ id: 'novos', titulo: 'Adicionados recentemente', itens: novos });
+        // Novos episódios: séries que a pessoa assistiu com episódio que entrou nesta semana (e que ela ainda não viu)
+        if (seriesVistas.length) {
+          const semanaEp = Date.now() / 1000 - 7 * 86400;
+          const vistos = await vistosG();
+          const porId = new Map(series.filter(ok).map((x) => [String(x.id), x]));
+          const achadas: { it: Item; selo: string; em: number }[] = [];
+          await Promise.all(seriesVistas.map(async (sid) => {
+            const it = porId.get(sid);
+            if (!it) return;
+            // o servidor diz quando a série mudou: sem mudança na semana, nem consulta os episódios
+            if (it.adicionado && it.adicionado < semanaEp) return;
+            try {
+              const inf = await infoSerie(lista, sid);
+              const t = inf.temporadas.reduce<(typeof inf.temporadas)[number] | null>((a, b) => (!a || Number(b.num) > Number(a.num) ? b : a), null);
+              const ep = t && t.eps[t.eps.length - 1];
+              if (!t || !ep) return;
+              const quando = ep.adicionado || it.adicionado || 0;
+              if (quando < semanaEp || vistos[chaveEp(it.nome, t.num, ep.num)]) return;
+              achadas.push({ it, selo: `T${t.num} · E${ep.num}`, em: quando });
+            } catch { /* série sem informações agora */ }
+          }));
+          achadas.sort((a, b) => b.em - a.em);
+          if (achadas.length) out.unshift({ id: 'novoseps', titulo: 'Novos episódios', itens: achadas.map((a) => a.it), selos: Object.fromEntries(achadas.map((a) => [String(a.it.id), a.selo])) });
+          if (!vivo) return;
+        }
         // Top 10 Filmes / Top 10 Séries: os mais populares nos streamings do Brasil (TMDB) que existem na lista; muda sozinho
         const [topF, topS] = await Promise.all([doTmdb(['br_movie']), doTmdb(['br_tv'])]);
         if (topF.length >= 5) out.push({ id: 'top10f', titulo: 'Top 10 Filmes no Brasil', itens: topF.slice(0, 10), top: true });
@@ -128,7 +157,7 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
       } catch { if (vivo) setEstado('pronto'); }
     }), 1500);
     return () => { vivo = false; clearTimeout(t); };
-  }, [lista, chaveUltimo, rede]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lista, chaveUltimo, chaveSeries, rede]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { fileiras, estado, destaque };
 }
