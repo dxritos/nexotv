@@ -96,10 +96,9 @@ export async function onRequestPost({ request, env }) {
   const lim = await limiteDa(d, p);
   const outras = await telasDa(d, acc, sid);
   if (lim.max > 0 && outras.length >= lim.max) {
-    const quem = outras.map((x) => ({ nome: nomeAp(x), t: x.t, eu: x.mac === a.mac }));
-    const lista = quem.map((x) => (x.eu ? 'outra tela deste aparelho' : x.nome)).join(', ');
-    return json({ ok: false, uso: outras.length, max: lim.max, quem,
-      error: `Limite de telas atingido: ${outras.length} de ${lim.max} em uso (${lista}). Pare de assistir em outro aparelho e tente de novo.` });
+    // aviso sem nomes de aparelhos (quem está usando o quê fica só no painel)
+    return json({ ok: false, uso: outras.length, max: lim.max,
+      error: `Limite de telas atingido: ${outras.length} de ${lim.max} em uso. Pare de assistir em outro aparelho e tente de novo.` });
   }
   await d.prepare(`INSERT INTO screen_lease (sid, acc, mac, pid, t, inicio, at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sid) DO UPDATE SET acc = excluded.acc, mac = excluded.mac, pid = excluded.pid, t = excluded.t, at = excluded.at,
