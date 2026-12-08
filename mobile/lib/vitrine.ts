@@ -1,13 +1,13 @@
 // Início: destaque (lançamento da semana com melhor nota), fileiras de adicionados recentemente, Top 10 da semana
 // (ou mais bem avaliados) e "Porque você assistiu X" (TMDB).
 // O catálogo é montado aos poucos em segundo plano (sem travar) e só no Wi-Fi, para não gastar dados móveis.
-import { esconderAdulto } from './pin';
 import * as Network from 'expo-network';
 import { useEffect, useRef, useState } from 'react';
 import { InteractionManager, Platform } from 'react-native';
 import { lerPrefs, type Item, type Lista, type Recente } from './armazem';
 import { listaTmdb, meta } from './site';
 import { adulto, catalogoCompleto, categorias, completoNaMemoria } from './xtream';
+// REGRA: nada adulto na Início, nunca (com ou sem "Ocultar categorias adultas"): confere nome E categoria de cada título
 import { listaLeve } from './rastro';
 
 export type Fileira = { id: string; titulo: string; itens: Item[]; top?: boolean }; // top: Top 10 numerado
@@ -42,7 +42,6 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
     let vivo = true;
     const t = setTimeout(() => InteractionManager.runAfterInteractions(async () => {
       try {
-        const oc = await esconderAdulto();
         // lista que já fez o app fechar por falta de memória: Início sem as fileiras do catálogo
         if (await listaLeve(lista.id)) { if (vivo) { setFileiras([]); setEstado('pronto'); } return; }
         const temNaMemoria = !!(completoNaMemoria(lista, 'vod') && completoNaMemoria(lista, 'series'));
@@ -51,14 +50,24 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
         const pegar = async (tipo: 'vod' | 'series') => {
           const m = completoNaMemoria(lista, tipo);
           if (m) return m;
-          const cs = (await categorias(lista, tipo)).filter((c) => !oc || !adulto(c.nome));
+          const cs = (await categorias(lista, tipo)).filter((c) => !adulto(c.nome));
           return catalogoCompleto(lista, tipo, cs, undefined, 30000);
         };
         const vod = await pegar('vod');
         if (!vivo) return;
         const series = await pegar('series');
         if (!vivo) return;
-        const ok = (x: Item) => !!x.img && (!oc || !adulto(x.nome));
+        // o catálogo guardado na memória pode ter vindo da aba Filmes/Séries com tudo liberado (PIN): filtra de novo aqui
+        const permitidas = async (tipo: 'vod' | 'series') => new Set((await categorias(lista, tipo)).filter((c) => !adulto(c.nome)).map((c) => String(c.id)));
+        const catV = await permitidas('vod'), catS = await permitidas('series');
+        if (!vivo) return;
+        const ok = (x: Item) => {
+          if (!x.img || adulto(x.nome)) return false;
+          if (!x.cat) return true;
+          if (adulto(String(x.cat))) return false; // M3U: a categoria é o nome do grupo
+          const perm = x.tipo === 'series' ? catS : catV;
+          return !perm.size || perm.has(String(x.cat));
+        };
         const todos = [...vod, ...series].filter(ok);
         const out: Fileira[] = [];
         // índice por nome: para achar na lista os títulos das listas do TMDB

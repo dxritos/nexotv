@@ -63,7 +63,7 @@ export default function Inicio() {
     if (!lista) return;
     migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)).then(setRec); posicoesG().then(setPosG); });
     posicoes(lista.id).then(setPos);
-    migrarMarcas(listas).then(() => depois(lista.id)).then((d) => marcasDaLista(lista, 'g_depois', d, ['vod', 'series'], (it) => semAdulto(it, listas, (x) => ({ item: x, lista: lista.id })).then(setDep)));
+    migrarMarcas(listas).then(() => depois(lista.id)).then((d) => marcasDaLista(lista, 'g_depois', d, ['vod', 'series'], (it) => semAdulto(it, listas, (x) => ({ item: x, lista: lista.id }), true).then(setDep))); // Início: nunca adulto
     // Conexões: telas abertas pelo NexoTV agora (o "em uso" do provedor costuma ficar em 0 ou desatualizado)
     Promise.all([conta(lista), telasEmUso(lista)]).then(([c, t]) => { setCt(c && t ? { ...c, ativas: t.uso, max: t.max || c.max } : c); setCtErro(false); }).catch(() => { setCt(null); setCtErro(true); });
     if (Platform.OS !== 'web') Network.getNetworkStateAsync().then((n) => setOffline(n.isConnected === false || n.isInternetReachable === false)).catch(() => {});

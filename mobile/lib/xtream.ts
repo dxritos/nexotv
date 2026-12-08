@@ -260,7 +260,8 @@ async function m3u(l: Lista): Promise<{ cats: Categoria[]; itens: Item[] }> {
 }
 
 // Conteúdo adulto: nunca aparece sem querer
-export const adulto = (nome: string) => /(\+18|adult|xxx|porn|hot\b|sexy|er[oó]tic)/i.test(nome);
+// mesmas palavras da TV (Utils.brs IsAdultName) + as que já existiam aqui; "18+" e "+18" com ou sem espaço
+export const adulto = (nome: string) => /(\+\s?18(?!\d)|(^|\D)18\s?\+|adult|xxx|porn|hot\b|sexy|er[oó]tic|playboy|hentai|brasileirinhas)/i.test(nome);
 
 // "01:58:00" -> segundos
 function hms(t: string) {
