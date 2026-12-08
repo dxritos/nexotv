@@ -7,7 +7,7 @@ import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Categorias from '@/components/Categorias';
-import { Carregando, Cartaz, Vazio, Vinheta } from '@/components/ui';
+import { Cartaz, GradeCinza, Vazio, Vinheta } from '@/components/ui';
 import { depois, favoritos, gravarPreferencia, posicoes, preferencia, recentes, vistos, type Item, type Posicao } from '@/lib/armazem';
 import { useCatalogoLeve } from '@/lib/useCatalogo';
 import { marcasDaLista } from '@/lib/disponivel';
@@ -139,7 +139,13 @@ export default function Catalogo({ tipo }: { tipo: 'vod' | 'series' }) {
           </Pressable>
         </View>
         {erro && !itensVis.length ? <Vazio icone="cloud-offline-outline" texto={erro} />
-          : esperando ? <Carregando texto={cat === 'todos' && (carregandoTodos || !todos) ? `Juntando todas as ${unidade}${progresso ? ` · ${progresso.feitas} de ${progresso.total} categorias` : '…'}\nPode trocar de categoria ou de aba enquanto isso.` : `Carregando ${unidade}…`} />
+          : esperando ? (
+            // cards cinza no formato da grade; em "Todos" mostra também quantas categorias já chegaram
+            !area ? null : <View style={{ flex: 1 }}>
+              {cat === 'todos' && (carregandoTodos || !todos) ? <Text style={s.juntando} numberOfLines={1}>{`Juntando ${tipo === 'vod' ? 'todos os filmes' : 'todas as séries'}${progresso ? ` · ${progresso.feitas} de ${progresso.total} categorias` : '…'} · pode trocar de categoria enquanto isso`}</Text> : null}
+              <GradeCinza largura={largura} colunas={colunas} />
+            </View>
+          )
           : !area ? null
           : !itensVis.length ? <Vazio texto={q ? `Nada encontrado para "${q}".` : cat === 'fav' ? 'Nenhum favorito ainda. Toque na estrela de um título.' : cat === 'cont' ? 'O que você começar a assistir aparece aqui.' : cat === 'depois' ? 'Toque no + de um título para guardar e assistir depois.' : 'Nada nesta categoria.'} />
           : (
@@ -170,4 +176,5 @@ const s = StyleSheet.create({
   buscaTxt: { flex: 1, color: COR.texto, fontFamily: FONTE.texto, fontSize: 12, paddingVertical: 0 },
   ordem: { height: 32, borderRadius: RAIO.pilula, backgroundColor: COR.superficie, borderWidth: 1, borderColor: COR.borda, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12 },
   ordemTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: COR.texto2 },
+  juntando: { fontFamily: FONTE.texto, fontSize: 11, color: COR.mudo, marginBottom: 8 },
 });

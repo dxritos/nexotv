@@ -2,8 +2,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { memo, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
+import { memo, useEffect, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Easing, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View, type DimensionValue, type ViewStyle } from 'react-native';
 import { imgLeve } from '@/lib/formato';
 import { COR, ESPACO, FONTE, RAIO } from '@/lib/tema';
 
@@ -31,6 +31,47 @@ export function Carregando({ texto }: { texto?: string }) {
     <View style={s.centro}>
       <ActivityIndicator color={COR.roxoClaro} size="large" />
       {texto ? <Mudo style={{ marginTop: ESPACO.md, textAlign: 'center' }}>{texto}</Mudo> : null}
+    </View>
+  );
+}
+// ---------- Carregando com cards cinza (no formato final, trocados pelo conteúdo quando chega) ----------
+// Um brilho só para todos os blocos da tela (uma animação, não uma por bloco)
+const brilho = new Animated.Value(0);
+let usosBrilho = 0;
+let animBrilho: Animated.CompositeAnimation | null = null;
+function useBrilho() {
+  useEffect(() => {
+    if (!usosBrilho++) {
+      brilho.setValue(0);
+      animBrilho = Animated.loop(Animated.timing(brilho, { toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web' }));
+      animBrilho.start();
+    }
+    return () => { if (!--usosBrilho) { animBrilho?.stop(); animBrilho = null; } };
+  }, []);
+  return brilho;
+}
+/** bloco cinza com brilho passando */
+export function Cinza({ largura, altura, raio = 6, style }: { largura: DimensionValue; altura: number; raio?: number; style?: ViewStyle }) {
+  const b = useBrilho();
+  const w = typeof largura === 'number' ? largura : 300;
+  return (
+    <View style={[{ width: largura, height: altura, borderRadius: raio, backgroundColor: COR.superficie2, overflow: 'hidden' }, style]}>
+      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: b.interpolate({ inputRange: [0, 1], outputRange: [-w, w] }) }] }]}>
+        <LinearGradient colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
+      </Animated.View>
+    </View>
+  );
+}
+/** grade de pôsteres cinza (mesmo tamanho e espaço do Cartaz na grade) */
+export function GradeCinza({ largura, colunas, linhas = 3 }: { largura: number; colunas: number; linhas?: number }) {
+  return (
+    <View style={{ flex: 1, overflow: 'hidden', marginRight: -10, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start' }}>
+      {Array.from({ length: colunas * linhas }, (_, i) => (
+        <View key={i} style={{ width: `${100 / colunas}%`, paddingRight: 10, paddingBottom: 12 }}>
+          <Cinza largura={largura} altura={largura * 1.5} raio={10} />
+          <Cinza largura={largura * 0.75} altura={9} raio={5} style={{ marginTop: 7 }} />
+        </View>
+      ))}
     </View>
   );
 }

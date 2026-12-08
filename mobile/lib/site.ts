@@ -43,7 +43,7 @@ export async function buscarListas(): Promise<Lista[]> {
   return j.playlists || [];
 }
 
-export type Meta = { found: boolean; title?: string; overview?: string; rating?: number; year?: string; runtime?: number; genres?: string; poster?: string; backdrop?: string; trailer?: string; recs?: string[][] };
+export type Meta = { found: boolean; title?: string; overview?: string; rating?: number; year?: string; runtime?: number; genres?: string; poster?: string; backdrop?: string; trailer?: string; recs?: string[][]; cor?: string };
 export type Temporada = { found: boolean; episodes?: { n: number; name: string; overview: string; runtime: number; still: string }[] };
 
 export async function meta(tipo: 'movie' | 'tv', titulo: string): Promise<Meta> {

@@ -11,7 +11,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Categorias from '@/components/Categorias';
-import { Carregando, Vazio, Vinheta } from '@/components/ui';
+import { Cinza, Vazio, Vinheta } from '@/components/ui';
 import { alternarFavorito, favoritos, recentes, type Item } from '@/lib/armazem';
 import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { fecharMini } from '@/lib/mini';
@@ -40,6 +40,8 @@ export default function AoVivo() {
     tickPend.current = setTimeout(() => { tickPend.current = null; setTickReal((t) => t + 1); }, 500);
   }, []);
   useEffect(() => () => { if (tickPend.current) clearTimeout(tickPend.current); }, []);
+  // a barrinha de progresso de cada canal anda sozinha (redesenha a cada 1 min com a tela aberta)
+  useEffect(() => { const t = setInterval(() => { if (foco.current) setTickReal((x) => x + 1); }, 60000); return () => clearInterval(t); }, []);
   const [carregandoMini, setCarregandoMini] = useState(false);
   const [erroMini, setErroMini] = useState('');
   const listaRef = useRef<FlatList<Item>>(null);
@@ -139,7 +141,7 @@ export default function AoVivo() {
 
       <View style={s.colCanais}>
         <View style={s.cab}><Text style={s.cabTit} numberOfLines={1}>{tituloCat}</Text><Text style={s.cabSub}>{cat !== catSel ? '…' : `${canais.length.toLocaleString('pt-BR')} canais`}</Text></View>
-        {carregando ? <Carregando texto="Carregando canais…" />
+        {carregando ? <CanaisCinza />
           : erro ? <Vazio icone="cloud-offline-outline" texto={erro} />
           : !canais.length ? <Vazio icone="tv-outline" texto={cat === 'fav' ? 'Nenhum favorito. Segure um canal para favoritar.' : cat === 'vistos' ? 'Os canais que você assistir aparecem aqui.' : 'Nenhum canal nesta categoria.'} />
           : (
@@ -162,6 +164,8 @@ export default function AoVivo() {
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.nome} numberOfLines={1}>{item.nome}</Text>
                       <Text style={[s.prog, on && { color: '#E6E0FF' }]} numberOfLines={1}>{ag ? ag.titulo : cat === 'todos' || cat === 'fav' || cat === 'vistos' ? nomeCat.get(item.cat || '') || '' : ''}</Text>
+                      {/* quanto já passou do programa de agora (branca no canal escolhido) */}
+                      {ag ? <View style={[s.progTrilho, on && { backgroundColor: 'rgba(255,255,255,0.28)' }]}><View style={[s.progBarra, on && { backgroundColor: '#FFF' }, { width: `${Math.max(0, Math.min(100, ((Date.now() / 1000 - ag.inicio) / Math.max(1, ag.fim - ag.inicio)) * 100))}%` }]} /></View> : null}
                     </View>
                     {favs.has(item.id) ? <Ionicons name="star" size={13} color={COR.amarelo} /> : null}
                   </>
@@ -232,6 +236,8 @@ const s = StyleSheet.create({
   logo: { width: 42, height: 28, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' },
   nome: { fontFamily: FONTE.textoForte, fontSize: 12, color: COR.texto },
   prog: { fontFamily: FONTE.texto, fontSize: 10, color: COR.mudo },
+  progTrilho: { height: 2.5, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.10)', marginTop: 3, marginRight: 4, overflow: 'hidden' },
+  progBarra: { height: 2.5, borderRadius: 2, backgroundColor: COR.aoVivo },
   colMini: { flex: 1, paddingTop: 12, paddingRight: 16, paddingLeft: 4 },
   mini: { aspectRatio: 16 / 9, width: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' },
   miniVazio: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: COR.superficie },
@@ -249,3 +255,21 @@ const s = StyleSheet.create({
   proximo: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 6 },
   semEpg: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 10 },
 });
+
+// carregando: linhas cinza no formato dos canais (número, logo, nome e programa)
+function CanaisCinza() {
+  return (
+    <View style={{ flex: 1, gap: 5, overflow: 'hidden' }}>
+      {Array.from({ length: 9 }, (_, i) => (
+        <View key={i} style={s.canal}>
+          <View style={{ width: 26, alignItems: 'center' }}><Cinza largura={12} altura={8} raio={4} /></View>
+          <Cinza largura={42} altura={28} raio={6} />
+          <View style={{ flex: 1 }}>
+            <Cinza largura={`${50 + ((i * 17) % 30)}%`} altura={9} raio={5} />
+            <Cinza largura={`${30 + ((i * 11) % 25)}%`} altura={7} raio={4} style={{ marginTop: 6 }} />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}

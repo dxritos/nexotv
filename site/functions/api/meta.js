@@ -1,6 +1,7 @@
 // GET /api/meta?mac=&key=&type=movie|tv&title=  — sinopse, nota e imagens do TMDB (em português).
 // A chave do TMDB fica no segredo TMDB_KEY (o app nunca vê). Resultado guardado por 30 dias.
 import { db, json, fail, now, deviceAuth } from '../../src/lib.js';
+import { corDaCapa } from '../../src/cor.js';
 
 const TTL = 30 * 86400;
 
@@ -20,10 +21,20 @@ export async function onRequestGet({ request, env }) {
   // v2: também traz trailer e recomendações
   const k = `v2|${type}|${title.toLowerCase()}|${year}${season ? '|s' + season : ''}`;
   const c = await d.prepare('SELECT at, data FROM meta_cache WHERE k = ?').bind(k).first();
-  if (c && now() - c.at < TTL) return json(JSON.parse(c.data));
+  if (c && now() - c.at < TTL) {
+    const data = JSON.parse(c.data);
+    // guardado antes da cor da capa existir: calcula uma vez e atualiza o cache (mantém a data)
+    if (data.found && data.poster && data.cor === undefined) {
+      data.cor = await corDaCapa(data.poster.replace('/w500/', '/w185/'));
+      await d.prepare('UPDATE meta_cache SET data = ? WHERE k = ?').bind(JSON.stringify(data), k).run();
+    }
+    return json(data);
+  }
 
   let data = { found: false };
   try { data = season ? await lookupSeason(env, title, year, season) : await lookup(env, type, title, year); } catch (e) { console.error(e); return fail('TMDB indisponível.', 502); }
+  // cor principal da capa (fundo dos detalhes no app); capa pequena basta
+  if (data.found && data.poster) data.cor = await corDaCapa(data.poster.replace('/w500/', '/w185/'));
   await d.prepare('INSERT INTO meta_cache (k, at, data) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET at = excluded.at, data = excluded.data')
     .bind(k, now(), JSON.stringify(data)).run();
   return json(data);

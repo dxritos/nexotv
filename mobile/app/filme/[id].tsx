@@ -26,6 +26,7 @@ export default function Filme() {
   const [fav, setFav] = useState(false);
   const [naLista, setNaLista] = useState(false);
   const [verTrailer, setVerTrailer] = useState(false);
+  const [cor, setCor] = useState(''); // cor principal da capa (vem do site junto com os dados do TMDB)
   const [pos, setPos] = useState({ pos: 0, dur: 0 });
   const url = lista ? urlDe(lista, item) : '';
 
@@ -34,8 +35,10 @@ export default function Filme() {
     (async () => {
       const x = (await filme(lista, p.id)) || ({} as InfoFilme);
       setInfo(x);
+      // o site sempre manda a cor da capa; o resto do TMDB só completa o que a lista não tem
+      const t = await meta('movie', p.nome);
+      if (t.found && t.cor) setCor(t.cor);
       if (!x.sinopse || !x.nota || !x.fundo || !x.trailer) {
-        const t = await meta('movie', p.nome);
         if (t.found) setInfo((a) => ({ ...a, sinopse: a.sinopse || t.overview, nota: a.nota || t.rating, ano: a.ano || t.year, duracao: a.duracao || (t.runtime ? t.runtime * 60 : 0), genero: a.genero || t.genres, fundo: a.fundo || t.backdrop, capa: a.capa || t.poster, trailer: a.trailer || t.trailer || '' }));
       }
     })();
@@ -59,8 +62,17 @@ export default function Filme() {
 
   return (
     <View style={{ flex: 1, backgroundColor: COR.fundo }}>
-      {info.fundo || capa ? <Image source={imgLeve(info.fundo || capa, 'fundo')} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={info.fundo ? 0 : 18} /> : null}
-      <LinearGradient colors={[COR.fundo, 'rgba(8,9,13,0.75)', 'rgba(8,9,13,0.35)']} locations={[0.35, 0.65, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+      {cor && !info.fundo ? (
+        // sem imagem de fundo: gradiente da cor da capa que escurece até o preto
+        <LinearGradient colors={[tom(cor, 0.6), tom(cor, 0.3), tom(cor, 0.1)]} locations={[0, 0.5, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      ) : (
+        <>
+          {info.fundo || capa ? <Image source={imgLeve(info.fundo || capa, 'fundo')} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={info.fundo ? 0 : 18} /> : null}
+          <LinearGradient colors={[COR.fundo, 'rgba(8,9,13,0.75)', 'rgba(8,9,13,0.35)']} locations={[0.35, 0.65, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+          {/* com imagem de fundo: só um leve tom da cor da capa por cima */}
+          {cor ? <LinearGradient colors={[tom(cor, 0.3), tom(cor, 0)]} start={{ x: 0, y: 0 }} end={{ x: 0.7, y: 0.7 }} style={StyleSheet.absoluteFill} /> : null}
+        </>
+      )}
       <LinearGradient colors={['transparent', COR.fundo]} locations={[0.6, 1]} style={StyleSheet.absoluteFill} />
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, flexDirection: 'row' }}>
         <Pressable onPress={() => router.back()} style={s.voltar} hitSlop={12}><Ionicons name="chevron-back" size={22} color="#FFF" /></Pressable>
@@ -98,6 +110,13 @@ export default function Filme() {
       <Trailer url={info.trailer} titulo={p.nome} aberto={verTrailer} onFechar={() => setVerTrailer(false)} />
     </View>
   );
+}
+
+/** cor da capa com transparência; clareada demais (amarelo, branco) é escurecida para o texto branco continuar legível */
+function tom(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const k = Math.min(1, 190 / Math.max(1, ...c));
+  return `rgba(${c.map((v) => Math.round(v * k)).join(',')},${a})`;
 }
 
 const s = StyleSheet.create({
