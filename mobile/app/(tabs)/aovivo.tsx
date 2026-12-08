@@ -20,6 +20,7 @@ import { alternarLembrete, useLembretes } from '@/lib/lembretes';
 import { tocar } from '@/lib/fila';
 import { useCatalogo } from '@/lib/useCatalogo';
 import { avisoLimite, urlDe } from '@/lib/xtream';
+import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
 import { semAdulto } from '@/lib/semAdulto';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 
@@ -53,6 +54,9 @@ export default function AoVivo() {
   useEffect(() => () => hls.soltar(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const tocarMini = (url: string | null) => {
     hls.soltar();
+    // telas simultâneas: a prévia também ocupa uma tela da conta
+    if (!url) soltarTela('aovivo');
+    else pegarTela(lista, 'Ao vivo', 'aovivo').then((m) => { if (m && foco.current) { hls.soltar(); player.replace(null); setErroMini(m); } });
     if (url && usaHlsJs(url)) { player.replace(null); hls.ligar(() => videoDoRef(vref), url, () => setErroMini('Este canal está fora do ar agora.')); return; }
     player.replace(url);
     if (url) player.play();
@@ -67,6 +71,7 @@ export default function AoVivo() {
     return () => { foco.current = false; player.pause(); tocarMini(null); };
   }, [lista, sel?.id])); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => aoPerderTela((m) => { if (foco.current) { hls.soltar(); player.replace(null); setErroMini(m); } }, 'aovivo'), [player]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const a = player.addListener('statusChange', ({ status: s }) => {
       setCarregandoMini(s === 'loading');

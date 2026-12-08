@@ -4,6 +4,7 @@
 '  - TV ao vivo / M3U: lista de canais + miniplayer (OK de novo = tela cheia).
 '  - Filmes / Séries: grade de pôsteres -> detalhes / episódios.
 sub init()
+    m.global.observeField("telaMsg", "OnTelaNegada")
     m.keyTrap = m.top.findNode("keyTrap")
     m.cats = m.top.findNode("cats")
     m.channels = m.top.findNode("channels")
@@ -851,6 +852,20 @@ sub OnConns(ev as Object)
     end if
 end sub
 
+' Limite de telas da conta (contado pelo site): para o canal, não marca como com problema e explica
+sub OnTelaNegada()
+    msg = m.global.telaMsg
+    if not m.top.active or m.playList = invalid or msg = invalid or msg = "" then return
+    if m.retryTimer <> invalid then m.retryTimer.control = "stop"
+    m.retries = 99
+    m.failMarked = true
+    m.video.control = "stop"
+    m.global.videoBusy = false
+    m.global.nowPlaying = {}
+    SetPlayMsg(msg)
+    if m.fs then ShowOsd()
+end sub
+
 ' Canal caiu ou travou: tenta de novo até 3 vezes
 sub TryReconnect(reason as String)
     if m.playList = invalid then return
@@ -918,6 +933,7 @@ sub StopPreview()
     m.playList = invalid
     m.playIdx = -1
     m.video.control = "stop"
+    m.global.nowPlaying = {}
     m.epg = invalid
     m.epgSeq = m.epgSeq + 1
     m.epgTimer.control = "stop"

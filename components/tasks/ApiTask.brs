@@ -53,6 +53,17 @@ sub ExecRequest()
             res.data = j
         end if
 
+    else if req.cmd = "tela"
+        ' telas simultâneas: pega/renova/solta a vaga desta TV na conta (o site conta as telas do NexoTV)
+        res.op = req.op
+        txt = HttpPostJson(ApiBase() + "/api/tela", FormatJson({ mac: req.mac, key: req.key, sid: req.sid, op: req.op, pid: req.pid, t: req.t }), 10000)
+        j = invalid
+        if txt <> invalid then j = ParseJson(txt)
+        if m.lastCode = 200 and type(j) = "roAssociativeArray"
+            res.ok = true
+            res.data = { negado: (j.ok = false), msg: S(j.error) }
+        end if
+
     else if req.cmd = "status"
         HttpPostJson(ApiBase() + "/api/status", FormatJson({ mac: req.mac, key: req.key, screen: req.screen, playing: req.playing, version: req.version }), 10000)
         res.ok = (m.lastCode = 200)

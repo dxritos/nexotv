@@ -15,6 +15,7 @@ sub init()
     m.saveTimer = m.top.findNode("saveTimer")
     m.video.notificationInterval = 1
     m.video.observeField("state", "OnState")
+    m.global.observeField("telaMsg", "OnTelaNegada")
     m.video.observeField("position", "OnPosition")
     m.video.observeField("bufferingStatus", "OnBuffering")
     m.hideTimer.observeField("fire", "HideUi")
@@ -80,6 +81,19 @@ sub OnConns(ev as Object)
         ShowLoading("Limite de telas atingido: " + Int(d.active).ToStr() + " de " + Int(d.max).ToStr() + " em uso." + Chr(10) + "Pare de assistir em outro aparelho e tente de novo.")
         m.top.findNode("spinner").visible = false
     end if
+end sub
+
+' Limite de telas da conta (contado pelo site): para o vídeo e explica
+sub OnTelaNegada()
+    msg = m.global.telaMsg
+    if not m.top.active or msg = invalid or msg = "" then return
+    m.retryTimer.control = "stop"
+    m.retries = 99
+    m.video.control = "stop"
+    m.global.videoBusy = false
+    m.global.nowPlaying = {}
+    ShowLoading(msg)
+    m.top.findNode("spinner").visible = false
 end sub
 
 ' startAt: -1 = retomar automaticamente se houver posição salva

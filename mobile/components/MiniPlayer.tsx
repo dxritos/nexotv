@@ -11,6 +11,7 @@ import { useApp } from '@/lib/contexto';
 import { arquivoDe } from '@/lib/downloads';
 import { tocar } from '@/lib/fila';
 import { fecharMini, useMini, type Mini } from '@/lib/mini';
+import { aoPerderTela, soltarTela } from '@/lib/telas';
 import { chaveFaixa, salvarPosicaoG } from '@/lib/historico';
 import { COR, FONTE } from '@/lib/tema';
 
@@ -49,11 +50,14 @@ function Janela({ mini }: { mini: NonNullable<Mini> }) {
     return () => { st.remove(); pl.remove(); };
   }, [player]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // a vaga da tela caiu (outro aparelho ocupou o limite): para e avisa
+  useEffect(() => aoPerderTela(() => { try { player.pause(); player.replace(null); } catch { /* ok */ } setCarregando(false); setFalhou(true); }), [player]);
+
   if (!f) return null;
   const salvar = () => { if (lista && !live) { const p = Math.floor(player.currentTime || 0), d = Math.floor(player.duration || 0); guardarPosicao(lista.id, f.url, p, d); salvarPosicaoG(chaveFaixa(f), p, d); } };
   const soltar = () => { player.pause(); try { player.replace(null); } catch { /* ok */ } };
   const expandir = () => { salvar(); soltar(); tocar(mini.faixas, mini.indice); fecharMini(); router.push('/player'); };
-  const fechar = () => { salvar(); soltar(); fecharMini(); };
+  const fechar = () => { salvar(); soltar(); fecharMini(); soltarTela(); };
 
   return (
     <View style={s.caixa} pointerEvents="box-none">

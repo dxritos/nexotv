@@ -18,6 +18,7 @@ import { chaveEp, chaveFilme, migrarHistorico, posicoesG, recentesG, removerRece
 import { marcasDaLista, useDisponiveis } from '@/lib/disponivel';
 import { migrarMarcas } from '@/lib/historico';
 import { urlDe } from '@/lib/xtream';
+import { telasEmUso } from '@/lib/telas';
 import { useTotais } from '@/lib/contagem';
 import { useApp } from '@/lib/contexto';
 import { tocar } from '@/lib/fila';
@@ -63,7 +64,8 @@ export default function Inicio() {
     migrarHistorico(listas).then(() => { recentesG().then((r) => semAdulto(r, listas, (x) => ({ item: x.item, titulo: x.titulo, lista: x.origem }), true)).then(setRec); posicoesG().then(setPosG); });
     posicoes(lista.id).then(setPos);
     migrarMarcas(listas).then(() => depois(lista.id)).then((d) => marcasDaLista(lista, 'g_depois', d, ['vod', 'series'], (it) => semAdulto(it, listas, (x) => ({ item: x, lista: lista.id })).then(setDep)));
-    conta(lista).then((c) => { setCt(c); setCtErro(false); }).catch(() => { setCt(null); setCtErro(true); });
+    // Conexões: telas abertas pelo NexoTV agora (o "em uso" do provedor costuma ficar em 0 ou desatualizado)
+    Promise.all([conta(lista), telasEmUso(lista)]).then(([c, t]) => { setCt(c && t ? { ...c, ativas: t.uso, max: t.max || c.max } : c); setCtErro(false); }).catch(() => { setCt(null); setCtErro(true); });
     if (Platform.OS !== 'web') Network.getNetworkStateAsync().then((n) => setOffline(n.isConnected === false || n.isInternetReachable === false)).catch(() => {});
   }, [lista, listas]));
 
