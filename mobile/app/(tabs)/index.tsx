@@ -319,7 +319,7 @@ function Top10({ titulo, itens, onPress }: { titulo: string; itens: Item[]; onPr
         contentContainerStyle={{ gap: 6, paddingHorizontal: 20 }} initialNumToRender={6}
         renderItem={({ item, index }) => (
           <View style={s.topItem}>
-            <Text style={[s.topNum, index === 9 && { letterSpacing: -10 }]}>{index + 1}</Text>
+            <Text style={[s.topNum, index === 9 && { width: 92, letterSpacing: -10 }]}>{index + 1}</Text>
             <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />
           </View>
         )} />
@@ -370,7 +370,7 @@ const s = StyleSheet.create({
   destBtn: { height: 32, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.14)' },
   destBtnTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
   topItem: { flexDirection: 'row', alignItems: 'flex-end' },
-  topNum: { fontFamily: FONTE.titulo, fontSize: 96, lineHeight: 104, color: COR.fundo, marginRight: -16, marginBottom: 6, letterSpacing: -6,
+  topNum: { fontFamily: FONTE.titulo, fontSize: 96, lineHeight: 104, color: COR.fundo, width: 60, textAlign: 'center', marginRight: -12, marginBottom: 6, letterSpacing: -6,
     textShadowColor: 'rgba(170,176,196,0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 2 },
   dica: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, marginTop: 16 },
   dicaTxt: { fontFamily: FONTE.texto, fontSize: 11.5, color: COR.mudo },
