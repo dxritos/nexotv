@@ -103,7 +103,7 @@ select.inp { padding-right: 30px; }
 .cel-dev { display: flex; align-items: center; gap: 12px; }
 .ic-dev { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; }
-.chipx { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-3); color: var(--body); box-shadow: 0 0 0 1px var(--hairline-soft); }
+.chipx { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-3); color: var(--body); box-shadow: 0 0 0 1px var(--hairline-soft); white-space: nowrap; }
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--surface-3); color: var(--mute); white-space: nowrap; }
 .badge.ok { background: var(--green-soft); color: var(--green); }
 .badge.warn { background: rgba(255, 197, 51, .14); color: #ffc533; }
@@ -439,3 +439,14 @@ button.rk { cursor: pointer; } button.rk:hover { background: rgba(255, 255, 255,
 .telas-fim { margin-top: 12px; line-height: 1.5; }
 .telas-fora { font-size: 13px; margin-top: 8px; }
 .telas-n { display: flex; gap: 8px; margin: 10px 0 4px; }
+
+/* Listas > Adulto */
+.modal-larga { width: min(640px, 100% - 24px); }
+.ad-corpo { display: grid; gap: 14px; max-height: 58vh; overflow: auto; padding-right: 4px; }
+.ad-b h3 { font-size: 14px; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.ad-b > p { margin: 2px 0 8px; }
+.ad-l { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 9px; background: var(--surface-2); margin-top: 5px; }
+.ad-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--body); font-size: 13.5px; }
+.ad-vazio { padding: 4px 0; }
+.ad-todas summary { cursor: pointer; color: var(--mute); font-size: 13.5px; }
+.ad-todas .inp { width: 100%; margin: 8px 0 2px; }

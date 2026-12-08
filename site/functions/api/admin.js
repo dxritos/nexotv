@@ -4,9 +4,12 @@ import {
   saveBackup, BACKUP_MAX, adminLocked, logAdmin, sameOrigin, adminPasswordOk, destroyAllAdminSessions, normalizeUrl, isUrl, MAX_PLAYLISTS, logEvent, hashKey,
 } from '../../src/lib.js';
 import { contaChave, TELA_TTL } from './tela.js';
+import { adultoCelular, adultoTv, suspeita } from '../../src/adulto.js';
 import { assinaturaLista, categoriasDosCanais, testarCanal, canaisDaLista, contaDe, categoriasDoTipo } from '../../src/provedor.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// nome do aparelho igual ao da tela Aparelhos: apelido ou "Celular 44:55" / "Computador 99:00" / "TV 00:01"
+const nomeAp = (x) => (x && x.label) || ({ celular: 'Celular', pc: 'Computador' }[x && x.kind] || 'TV') + ' ' + String((x && x.mac) || '').slice(-5);
 
 export async function onRequestGet({ request, env }) {
   if (!(await isAdmin(env, request))) return fail('Entre com seu usuário.', 401);
@@ -19,7 +22,7 @@ export async function onRequestGet({ request, env }) {
   if (action === 'expiry') {
     // vencimento das listas: usa o que já foi consultado; refresh=1 consulta os servidores de novo
     const refresh = q.get('refresh') === '1';
-    const { results: pls } = await d.prepare(`SELECT p.id, p.name, p.type, p.url, p.dns, p.username, p.password, p.mac, COALESCE(m.label,'') AS label
+    const { results: pls } = await d.prepare(`SELECT p.id, p.name, p.type, p.url, p.dns, p.username, p.password, p.mac, COALESCE(m.label,'') AS label, COALESCE(m.kind,'tv') AS kind
       FROM playlists p LEFT JOIN device_meta m ON m.mac = p.mac ORDER BY p.id`).all();
     const { results: st } = await d.prepare('SELECT * FROM list_status').all();
     const byId = new Map(st.map((r) => [r.playlist_id, r]));
@@ -47,7 +50,7 @@ export async function onRequestGet({ request, env }) {
           ON CONFLICT(playlist_id) DO UPDATE SET checked_at = excluded.checked_at, ok = excluded.ok, exp = excluded.exp, status = excluded.status, active = excluded.active, max = excluded.max, error = excluded.error`)
           .bind(p.id, s.checked_at, s.ok, s.exp, s.status, s.active, s.max, s.error).run();
       }
-      out.push({ id: p.id, mac: p.mac, name: p.name, device: p.label || p.mac, type: p.type, host: acc ? hostOf(acc.base) : '',
+      out.push({ id: p.id, mac: p.mac, name: p.name, device: nomeAp(p), type: p.type, host: acc ? hostOf(acc.base) : '',
         acc: acc ? `${hostOf(acc.base)}|${acc.user}`.toLowerCase() : `id${p.id}`,
         canCheck: !!acc, tocando: tocando.has(p.mac) ? 1 : 0, emUso: usoDa(contaChave(p), macsPorConta.get(contaChave(p)) || []), ...(s ? { ok: s.ok, exp: s.exp, status: s.status, active: s.active, max: s.max, error: s.error, checked_at: s.checked_at } : {}) });
     }
@@ -67,7 +70,7 @@ export async function onRequestGet({ request, env }) {
     }
     const macs = JSON.parse(t.macs);
     const { results: nomes } = await d.prepare(`SELECT mac, kind, label FROM device_meta WHERE mac IN (${macs.map(() => '?').join(',') || "''"})`).bind(...macs).all();
-    const nm = new Map(nomes.map((x) => [x.mac, x.label || ({ celular: 'Celular', pc: 'Computador' }[x.kind] || 'TV') + ' ' + x.mac.slice(-5)]));
+    const nm = new Map(nomes.map((x) => [x.mac, nomeAp(x)]));
     return json({ inicio: t.inicio, n: t.n || 1, agora: now(), aparelhos: macs.map((m) => ({ mac: m, nome: nm.get(m) || m })), res: JSON.parse(t.res || '{}'), srv });
   }
 
@@ -116,7 +119,7 @@ export async function onRequestGet({ request, env }) {
     const page = out.slice(0, LIM);
     const { results: nomes } = await d.prepare("SELECT mac, label, kind FROM device_meta").all();
     const nm = new Map(nomes.map((x) => [x.mac, x]));
-    for (const r of page) if (r.mac) { const m = nm.get(r.mac); r.aparelho = m?.label || ''; r.tipoAp = m?.kind || 'tv'; }
+    for (const r of page) if (r.mac) { const m = nm.get(r.mac); r.aparelho = nomeAp(m || { mac: r.mac }); r.tipoAp = m?.kind || 'tv'; }
     return json({ logs: page, mais: out.length > LIM, antes: page.length ? page[page.length - 1].at : 0 });
   }
 
@@ -186,7 +189,7 @@ export async function onRequestGet({ request, env }) {
     // canais que falharam (vem no backup de cada aparelho: chaves fav_<lista>_chfail)
     const days = Math.min(30, Number(q.get('days')) || 7);
     const since = now() - days * 86400;
-    const { results: devs } = await d.prepare(`SELECT b.mac, b.data, COALESCE(m.label,'') AS label FROM backups b
+    const { results: devs } = await d.prepare(`SELECT b.mac, b.data, COALESCE(m.label,'') AS label, COALESCE(m.kind,'tv') AS kind FROM backups b
       JOIN (SELECT mac, MAX(id) AS id FROM backups GROUP BY mac) x ON x.id = b.id LEFT JOIN device_meta m ON m.mac = b.mac`).all();
     const { results: pls } = await d.prepare('SELECT id, name, type, url, dns, username FROM playlists').all();
     const plName = new Map(pls.map((p) => [String(p.id), p.name]));
@@ -201,7 +204,7 @@ export async function onRequestGet({ request, env }) {
           const o = typeof e === 'object' && e ? e : { n: Number(e) || 0 };
           if (o.at && o.at < since) continue;
           const n = o.tot ?? o.n ?? 0; if (!n) continue;
-          rows.push({ device: dv.label || dv.mac, list: plName.get(mm[1]) || 'Lista ' + mm[1], channel: o.t || 'Canal ' + cid, n, at: o.at || 0, pid: Number(mm[1]), chave: cid, sig: plSig.get(mm[1]) || '' });
+          rows.push({ device: nomeAp(dv), list: plName.get(mm[1]) || 'Lista ' + mm[1], channel: o.t || 'Canal ' + cid, n, at: o.at || 0, pid: Number(mm[1]), chave: cid, sig: plSig.get(mm[1]) || '' });
         }
       }
     }
@@ -232,6 +235,24 @@ export async function onRequestGet({ request, env }) {
       FROM devices dv LEFT JOIN device_meta m ON m.mac = dv.mac ORDER BY dv.last_seen DESC`).all();
     for (const r of results) { try { r.status = r.status ? JSON.parse(r.status) : null; } catch { r.status = null; } }
     return json({ devices: results, now: now() });
+  }
+
+  // Painel > Listas > Adulto: categorias da lista com o que cada app esconde sozinho e o que foi bloqueado no painel
+  if (action === 'listcats') {
+    const p = await d.prepare('SELECT * FROM playlists WHERE id = ?').bind(Number(q.get('pid')) || 0).first();
+    if (!p) return fail('Lista não encontrada.', 404);
+    const sig = assinaturaLista(p);
+    const { results: bl } = await d.prepare('SELECT tipo, cat_id FROM cat_block WHERE sig = ?').bind(sig).all();
+    const out = { sig, tipos: {} };
+    let falhou = 0;
+    await Promise.all(['live', 'vod', 'series'].map(async (tipo) => {
+      let cats = [];
+      try { cats = await categoriasDoTipo(p, tipo); } catch { falhou++; }
+      const bloq = new Set(bl.filter((b) => b.tipo === tipo).map((b) => String(b.cat_id)));
+      out.tipos[tipo] = cats.map((c) => ({ id: c.id, nome: c.nome, cel: adultoCelular(c.nome), tv: adultoTv(c.nome), sus: suspeita(c.nome), bloq: bloq.has(String(c.id)) }));
+    }));
+    if (falhou === 3) return fail('O servidor da lista não respondeu agora. Tente de novo.', 502);
+    return json(out);
   }
 
   const mac = normalizeMac(q.get('mac'));
@@ -481,7 +502,7 @@ export async function onRequestPost({ request, env }) {
     const { results: todas } = await d.prepare(`SELECT p.*, COALESCE(m.kind, 'tv') AS kind, COALESCE(m.label, '') AS label, t.at AS visto, COALESCE(t.v, 0) AS v
       FROM playlists p LEFT JOIN device_meta m ON m.mac = p.mac LEFT JOIN tester_seen t ON t.mac = p.mac`).all();
     const daConta = todas.filter((x) => assinaturaLista(x) === sig);
-    const nome = (x) => x.label || ({ celular: 'Celular', pc: 'Computador' }[x.kind] || 'TV') + ' ' + x.mac.slice(-5);
+    const nome = nomeAp;
     const abertos = daConta.filter((x) => (x.kind === 'celular' || x.kind === 'pc') && x.v >= 4 && x.visto > now() - 75);
     const fechados = daConta.filter((x) => !abertos.includes(x)).map((x) => ({ nome: nome(x), tv: x.kind === 'tv' }));
     if (!abertos.length) return fail('Nenhum celular ou computador com esta lista está com o NexoTV aberto agora. Abra o app neles (na tela inicial) e tente de novo.');
@@ -513,10 +534,12 @@ export async function onRequestPost({ request, env }) {
   // bloqueia/desbloqueia uma categoria de canais da lista (vale para os celulares com essa lista)
   if (body.action === 'catblock') {
     const sig = String(body.sig || ''), cid = String(body.cat_id || '');
+    const tipo = ['live', 'vod', 'series'].includes(body.tipo) ? body.tipo : 'live';
     if (!sig || !cid) return fail('Categoria inválida.');
-    if (body.on) await d.prepare("INSERT INTO cat_block (sig, tipo, cat_id, cat, at) VALUES (?, 'live', ?, ?, ?) ON CONFLICT(sig, tipo, cat_id) DO UPDATE SET cat = excluded.cat, at = excluded.at").bind(sig, cid, String(body.cat || '').slice(0, 120), now()).run();
-    else await d.prepare("DELETE FROM cat_block WHERE sig = ? AND tipo = 'live' AND cat_id = ?").bind(sig, cid).run();
-    await logEvent(env, request, 'canais', `${body.on ? 'Bloqueou' : 'Desbloqueou'} a categoria "${String(body.cat || cid).slice(0, 80)}"`);
+    if (body.on) await d.prepare('INSERT INTO cat_block (sig, tipo, cat_id, cat, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(sig, tipo, cat_id) DO UPDATE SET cat = excluded.cat, at = excluded.at').bind(sig, tipo, cid, String(body.cat || '').slice(0, 120), now()).run();
+    else await d.prepare('DELETE FROM cat_block WHERE sig = ? AND tipo = ? AND cat_id = ?').bind(sig, tipo, cid).run();
+    const nomeTipo = { live: 'canais', vod: 'filmes', series: 'séries' }[tipo];
+    await logEvent(env, request, 'canais', `${body.on ? 'Bloqueou' : 'Desbloqueou'} a categoria de ${nomeTipo} "${String(body.cat || cid).slice(0, 80)}" em todos os aparelhos da lista`);
     return json({ ok: true });
   }
   // Ocultar / mostrar categorias só neste aparelho (canais, filmes ou séries)

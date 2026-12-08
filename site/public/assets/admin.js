@@ -198,7 +198,8 @@ function desenharAgora() {
   for (const d of devices) {
     if (d.errors24) att.push({ d, cls: 'bad', t: `${d.errors24} erro(s) nas últimas 24 h`, tab: 'diag' });
     if (d.pending) att.push({ d, cls: 'warn', t: 'Restauração pendente', tab: 'backups' });
-    if (!d.last_backup && d.lists) att.push({ d, cls: 'warn', t: 'Ainda sem backup', tab: 'backups' });
+    // aparelho novo ainda não teve motivo para mandar backup: só avisa depois de 2 dias
+    if (!d.last_backup && d.lists && Date.now() / 1000 - (d.created_at || 0) > 2 * 86400) att.push({ d, cls: 'warn', t: 'Sem backup há mais de 2 dias', tab: 'backups' });
   }
   for (const x of venc) att.push({ lista: x, cls: x.c, t: x.t });
   $('#ov-att').innerHTML = att.length ? att.slice(0, 8).map((a) => a.d
@@ -472,7 +473,7 @@ async function carregarListas(refresh) {
         <td data-l="Aparelhos" class="full"><div class="chips">${aps}</div></td>
         <td data-l="Servidor" class="mono">${esc(x.host || '—')}</td>
         <td data-l="Vencimento">${vence}</td><td data-l="Conexões">${con}</td>
-        <td class="full"><div class="acts">${x.canCheck ? `<button class="mini-btn" type="button" data-telas="${x.id}">Testar telas</button>` : ''}<button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
+        <td class="full"><div class="acts">${x.canCheck ? `<button class="mini-btn" type="button" data-telas="${x.id}">Testar telas</button>` : ''}<button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-adulto="${x.id}">Adulto</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
     }), 'Nenhuma lista cadastrada. Use "+ Adicionar lista".');
     const last = Math.max(0, ...r.lists.map((x) => x.checked_at || 0));
     const nAp = new Set(r.lists.map((x) => x.mac)).size;
@@ -545,6 +546,7 @@ $('#exp-list').addEventListener('click', async (e) => {
   const bt = e.target.closest('[data-telas]');
   if (bt) return testarTelas(Number(bt.dataset.telas));
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.adulto) return abrirAdulto(listas.find((l) => String(l.id) === b.dataset.adulto));
   if (b.dataset.ap) return openDev(devByMac(b.dataset.ap), 'listas');
   if (b.dataset.canais) { ir('canais'); await preencherListasCanais(); $('#ch-lista').value = b.dataset.canais; abaCanais('teste'); carregarCanais(); return; }
   const x = listas.find((l) => String(l.id) === (b.dataset.editl || b.dataset.dell)); if (!x) return;
@@ -552,6 +554,60 @@ $('#exp-list').addEventListener('click', async (e) => {
   try { const r = await api('GET', { action: 'backups', mac: x.mac }); const l = r.lists.find((i) => i.id === x.id); if (l) abrirLista(l, x.mac); }
   catch (err) { aviso(err.message, 'err'); }
 });
+
+// ---------- Listas > Adulto: o que os apps escondem sozinhos + bloqueio rápido do que escapou ----------
+const ad = { pid: 0, sig: '', tipo: 'live', tipos: null, nome: '' };
+const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+async function abrirAdulto(x) {
+  if (!x) return;
+  Object.assign(ad, { pid: x.id, sig: '', tipo: 'live', tipos: null, nome: x.name });
+  $('#ad-tit').textContent = `Conteúdo adulto · ${x.name}`;
+  $$('#ad-tipos button').forEach((b) => b.classList.toggle('on', b.dataset.t === 'live'));
+  $('#ad-corpo').innerHTML = '<p class="muted">Consultando as categorias no servidor da lista…</p>';
+  $('#dlg-adulto').showModal();
+  try { const r = await api('GET', { action: 'listcats', pid: x.id }); ad.sig = r.sig; ad.tipos = r.tipos; desenharAdulto(); }
+  catch (err) { $('#ad-corpo').innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`; }
+}
+function desenharAdulto() {
+  const cats = (ad.tipos && ad.tipos[ad.tipo]) || [];
+  const quem = (c) => c.cel && c.tv ? 'Celular, PC e TV' : c.cel ? 'Só celular e PC' : 'Só TV';
+  const auto = cats.filter((c) => c.cel || c.tv);
+  const bloq = cats.filter((c) => c.bloq && !c.cel && !c.tv);
+  const sus = cats.filter((c) => c.sus && !c.cel && !c.tv && !c.bloq);
+  const linha = (c, acao) => `<div class="ad-l"><span class="ad-n">${esc(c.nome)}</span>${acao}</div>`;
+  const btn = (c, on) => `<button class="mini-btn ${on ? 'perigo' : ''}" type="button" data-cat="${esc(c.id)}" data-on="${on ? 1 : 0}">${on ? 'Bloquear' : 'Desbloquear'}</button>`;
+  const bloco = (tit, sub, itens, fn, vazio) => `<div class="ad-b"><h3>${tit} <span class="tab-n">${itens.length}</span></h3><p class="muted small">${sub}</p>${itens.length ? itens.map(fn).join('') : `<p class="muted small ad-vazio">${vazio}</p>`}</div>`;
+  $('#ad-corpo').innerHTML = !cats.length ? '<p class="muted">Nenhuma categoria deste tipo na lista.</p>'
+    : bloco('Escondidas sozinhas pelos apps', 'Somem quando "ocultar adulto" está ligado no aparelho ou o bloqueio de adulto do painel está ativo nele.', auto,
+        (c) => linha(c, `<span class="badge ${c.cel && c.tv ? 'ok' : 'warn'}">${quem(c)}</span>`), 'Nenhuma categoria com nome de adulto.')
+    + bloco('Bloqueadas no painel', 'Somem de todos os aparelhos com esta lista, sempre.', bloq, (c) => linha(c, btn(c, false)), 'Nada bloqueado aqui.')
+    + bloco('Podem ter escapado', 'O nome lembra conteúdo adulto, mas nenhum app esconde sozinho. Confira e bloqueie se for.', sus, (c) => linha(c, btn(c, true)), 'Nada suspeito.')
+    + `<details class="ad-todas"><summary>Bloquear outra categoria (${cats.length})</summary><input class="inp" id="ad-busca" placeholder="Buscar categoria"><div id="ad-lista"></div></details>`;
+  desenharAdultoTodas();
+}
+function desenharAdultoTodas() {
+  const el = $('#ad-lista'); if (!el) return;
+  const t = semAcento($('#ad-busca').value || '');
+  const cats = ((ad.tipos && ad.tipos[ad.tipo]) || []).filter((c) => !c.cel && !c.tv && (!t || semAcento(c.nome).includes(t))).slice(0, 80);
+  el.innerHTML = cats.map((c) => `<div class="ad-l"><span class="ad-n">${esc(c.nome)}</span><button class="mini-btn ${c.bloq ? '' : 'perigo'}" type="button" data-cat="${esc(c.id)}" data-on="${c.bloq ? 0 : 1}">${c.bloq ? 'Desbloquear' : 'Bloquear'}</button></div>`).join('') || '<p class="muted small">Nada encontrado.</p>';
+}
+$('#ad-tipos').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b) return; ad.tipo = b.dataset.t; $$('#ad-tipos button').forEach((x) => x.classList.toggle('on', x === b)); desenharAdulto(); });
+$('#ad-corpo').addEventListener('input', (e) => { if (e.target.id === 'ad-busca') desenharAdultoTodas(); });
+$('#ad-corpo').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cat]'); if (!b) return;
+  const c = ad.tipos[ad.tipo].find((x) => String(x.id) === b.dataset.cat); if (!c) return;
+  const on = b.dataset.on === '1';
+  b.disabled = true;
+  try {
+    await api('POST', null, { action: 'catblock', sig: ad.sig, tipo: ad.tipo, cat_id: c.id, cat: c.nome, on });
+    c.bloq = on;
+    const aberto = $('.ad-todas') && $('.ad-todas').open, busca = $('#ad-busca') ? $('#ad-busca').value : '';
+    desenharAdulto();
+    if (aberto) { $('.ad-todas').open = true; $('#ad-busca').value = busca; desenharAdultoTodas(); }
+    aviso(on ? `"${c.nome}" bloqueada em todos os aparelhos da lista.` : `"${c.nome}" desbloqueada.`);
+  } catch (err) { aviso(err.message, 'err'); b.disabled = false; }
+});
+['#ad-fechar', '#ad-ok'].forEach((s) => $(s).addEventListener('click', () => $('#dlg-adulto').close()));
 
 // ---------- canais ----------
 function abaCanais(t) {

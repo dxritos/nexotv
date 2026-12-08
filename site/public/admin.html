@@ -306,6 +306,16 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-adulto" class="modal modal-larga">
+    <form method="dialog">
+      <header class="modal-h"><h2 id="ad-tit">Conteúdo adulto</h2><button class="dlg-fechar" type="button" id="ad-fechar" aria-label="Fechar">✕</button></header>
+      <p class="muted">O que os apps já escondem sozinhos nesta lista, pelo nome da categoria. Se algo escapou, bloqueie aqui: some de todos os aparelhos com esta lista na próxima vez que o app abrir.</p>
+      <div class="seg seg-full" id="ad-tipos"><button type="button" data-t="live" class="on">Canais</button><button type="button" data-t="vod">Filmes</button><button type="button" data-t="series">Séries</button></div>
+      <div id="ad-corpo" class="ad-corpo"></div>
+      <div class="modal-f"><button class="btn btn-ghost btn-sm" type="button" id="ad-ok">Fechar</button></div>
+    </form>
+  </dialog>
+
   <script src="assets/protecao.js" defer></script>
   <script src="assets/admin.js" defer></script>
 </body>
