@@ -3,6 +3,7 @@ import {
   db, json, fail, readJson, now, normalizeMac, checkAdmin, adminUser, createAdminSession, destroyAdminSession, isAdmin,
   saveBackup, BACKUP_MAX, adminLocked, logAdmin, sameOrigin, adminPasswordOk, destroyAllAdminSessions, normalizeUrl, isUrl, MAX_PLAYLISTS, logEvent, hashKey,
 } from '../../src/lib.js';
+import { contaChave, TELA_TTL } from './tela.js';
 import { assinaturaLista, categoriasDosCanais, testarCanal, canaisDaLista, contaDe, categoriasDoTipo } from '../../src/provedor.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,9 +26,15 @@ export async function onRequestGet({ request, env }) {
     // aparelhos tocando algo agora pelo NexoTV (o "em uso" de alguns provedores fica sempre em 0)
     const { results: vivos } = await d.prepare('SELECT mac, data FROM device_status WHERE at > ?').bind(now() - 150).all();
     const tocando = new Set(vivos.filter((v) => { try { return !!JSON.parse(v.data).playing; } catch { return false; } }).map((v) => v.mac));
+    // telas em uso pelo NexoTV, por conta (cada player pega uma vaga em /api/tela); aparelho tocando com app antigo (sem vaga) conta 1
+    const { results: vagas } = await d.prepare('SELECT acc, mac FROM screen_lease WHERE at > ?').bind(now() - TELA_TTL).all();
+    const usoDa = (acc, macsDaConta) => vagas.filter((v) => v.acc === acc).length
+      + macsDaConta.filter((m) => tocando.has(m) && !vagas.some((v) => v.mac === m)).length;
     // a mesma conta em vários aparelhos é consultada uma vez só
     const seen = new Map();
     const out = [];
+    const macsPorConta = new Map();
+    for (const p of pls) { const k = contaChave(p); macsPorConta.set(k, [...new Set([...(macsPorConta.get(k) || []), p.mac])]); }
     for (const p of pls) {
       const acc = xtreamAccount(p);
       let s = byId.get(p.id);
@@ -42,7 +49,7 @@ export async function onRequestGet({ request, env }) {
       }
       out.push({ id: p.id, mac: p.mac, name: p.name, device: p.label || p.mac, type: p.type, host: acc ? hostOf(acc.base) : '',
         acc: acc ? `${hostOf(acc.base)}|${acc.user}`.toLowerCase() : `id${p.id}`,
-        canCheck: !!acc, tocando: tocando.has(p.mac) ? 1 : 0, ...(s ? { ok: s.ok, exp: s.exp, status: s.status, active: s.active, max: s.max, error: s.error, checked_at: s.checked_at } : {}) });
+        canCheck: !!acc, tocando: tocando.has(p.mac) ? 1 : 0, emUso: usoDa(contaChave(p), macsPorConta.get(contaChave(p)) || []), ...(s ? { ok: s.ok, exp: s.exp, status: s.status, active: s.active, max: s.max, error: s.error, checked_at: s.checked_at } : {}) });
     }
     return json({ lists: out });
   }

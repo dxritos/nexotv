@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
 import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
-import { abrirMini, fecharMini } from '@/lib/mini';
+import { abrirMini, fecharMini, miniAtual } from '@/lib/mini';
 import { chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, salvarPosicaoG } from '@/lib/historico';
 import { useApp } from '@/lib/contexto';
 import { arquivoDe } from '@/lib/downloads';
@@ -25,6 +25,7 @@ import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/lib/fila';
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
+import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
 import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
@@ -123,9 +124,19 @@ export default function Player() {
     }
     player.replace(fonte(f)); player.play();
   };
+  const meuId = useRef(0);
+  // limite de telas da conta atingido: para o vídeo e explica (sem ficar reconectando)
+  const negarTela = (m: string) => {
+    tentativas.current = TENTATIVAS + 1;
+    hls.soltar();
+    try { player.pause(); player.replace(null); } catch { /* ok */ }
+    setCarregando(false); setMsg(m);
+  };
+  useEffect(() => aoPerderTela((m) => { if (!saindo.current) negarTela(m); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // fechou o player (sem minimizar e sem outro player no lugar): libera a vaga
+  useEffect(() => () => { if (ativo === meuId.current && !miniAtual()) soltarTela(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const abrirNoMpvRef = useRef<(() => void) | null>(null);
   useEffect(() => () => hls.soltar(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const meuId = useRef(0);
   useEffect(() => {
     const id = ++ativo; meuId.current = id;
     const t = setInterval(() => {
@@ -180,6 +191,9 @@ export default function Player() {
         try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
+    // telas simultâneas: pega a vaga desta tela no site (arquivo baixado não usa conexão da lista)
+    if (arquivoDe(faixa.url)) soltarTela();
+    else { const fx = faixa; pegarTela(lista, [fx.titulo, fx.sub].filter(Boolean).join(' · ')).then((m) => { if (m && atual()?.url === fx.url && !saindo.current) negarTela(m); }); }
     if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv(); return; }
     if (iniciado.current || (usaHlsJs(faixa.url) && !arquivoDe(faixa.url))) carregar(faixa);
     iniciado.current = true;
@@ -401,6 +415,7 @@ export default function Player() {
   function sair() {
     if (lista && faixa && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
     status('home', null);
+    soltarTela();
     router.back();
   }
   // PC: abre no mpv; ao fechar a janela dele, salva onde parou e volta para a tela anterior
@@ -408,6 +423,8 @@ export default function Player() {
     if (!pc || !faixa || noMpvRef.current) return;
     noMpvRef.current = true;
     const f = faixa;
+    const neg = await pegarTela(lista, [f.titulo, f.sub].filter(Boolean).join(' · '));
+    if (neg) { noMpvRef.current = false; negarTela(neg); return; }
     const inicio = live ? 0 : player.currentTime || retomar.current || 0;
     saindo.current = true; // o player embutido para de reconectar e solta a conexão com o servidor
     hls.soltar();
@@ -421,6 +438,7 @@ export default function Player() {
       if (d0 > 0 && d0 - p0 < 120) { marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f)); }
     }
     status('home', null);
+    soltarTela();
     router.back();
   };
   abrirNoMpvRef.current = abrirNoMpv;
