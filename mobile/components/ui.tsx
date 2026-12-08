@@ -43,7 +43,7 @@ function useBrilho() {
   useEffect(() => {
     if (!usosBrilho++) {
       brilho.setValue(0);
-      animBrilho = Animated.loop(Animated.timing(brilho, { toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web' }));
+      animBrilho = Animated.loop(Animated.timing(brilho, { toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web', isInteraction: false }));
       animBrilho.start();
     }
     return () => { if (!--usosBrilho) { animBrilho?.stop(); animBrilho = null; } };

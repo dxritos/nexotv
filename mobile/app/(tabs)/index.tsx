@@ -7,9 +7,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Network from 'expo-network';
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Cartaz, notaTxt } from '@/components/ui';
+import { Cartaz, Cinza, notaTxt } from '@/components/ui';
 import { depois, posicoes, recentes, removerRecente, type Item, type Posicao, type Recente } from '@/lib/armazem';
 import { useDownloads } from '@/lib/downloads';
 import { useVitrine, type Destaque as TDestaque } from '@/lib/vitrine';
@@ -49,6 +49,8 @@ export default function Inicio() {
   const { itens: downs } = useDownloads();
   const prontos = downs.filter((d) => d.estado === 'pronto').length;
   const { fileiras, estado: estadoVitrine, destaque } = useVitrine(lista, rec);
+  // sugestões ainda chegando: banner e fileiras cinza no lugar
+  const montando = !!lista && (estadoVitrine === '' || estadoVitrine === 'montando') && !fileiras.length;
   // títulos vistos em outra lista: acha o mesmo na lista atual (ou mostra como indisponível)
   const achados = useDisponiveis(lista, rec);
   const daqui = (r: RecenteG) => r.origem === lista?.id;
@@ -149,7 +151,7 @@ export default function Inicio() {
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} scrollEventThrottle={64} onScroll={(e) => { const r = e.nativeEvent.contentOffset.y > 4; if (r !== rolou) setRolou(r); }}>
 
       {/* lançamento da semana com melhor nota; "Continuar assistindo" logo abaixo */}
-      {destaque && lista ? <Destaque d={destaque} onAssistir={() => { const it = destaque.item; tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0); router.push('/player'); }} onDetalhes={() => abrirItem(destaque.item)} /> : null}
+      {destaque && lista ? <Destaque d={destaque} onAssistir={() => { const it = destaque.item; tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0); router.push('/player'); }} onDetalhes={() => abrirItem(destaque.item)} /> : montando ? <DestaqueCinza /> : null}
 
       {continuar.length ? (
         <>
@@ -214,9 +216,7 @@ export default function Inicio() {
 
       {dep.length ? <Fileira titulo="Assistir depois" itens={dep} onPress={abrirItem} /> : null}
       {fileiras.map((f) => (f.top ? <Top10 key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} /> : <Fileira key={f.id} titulo={f.titulo} itens={f.itens} onPress={abrirItem} />))}
-      {estadoVitrine === 'montando' ? (
-        <View style={s.dica}><ActivityIndicator size="small" color={COR.roxoClaro} /><Text style={s.dicaTxt}>Montando sugestões para você… na primeira vez leva alguns minutos.</Text></View>
-      ) : estadoVitrine === 'semWifi' && !fileiras.length ? (
+      {montando ? <FileirasCinza aviso={estadoVitrine === 'montando'} /> : estadoVitrine === 'semWifi' && !fileiras.length ? (
         <View style={s.dica}><Ionicons name="wifi" size={14} color={COR.mudo} /><Text style={s.dicaTxt}>Conecte no Wi-Fi para ver sugestões (lançamentos e mais bem avaliados).</Text></View>
       ) : null}
       </ScrollView>
@@ -271,6 +271,42 @@ function Fileira({ titulo, itens, onPress }: { titulo: string; itens: Item[]; on
         contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }} initialNumToRender={8}
         renderItem={({ item }) => <Cartaz img={item.img} nome={item.nome} largura={92} onPress={() => onPress(item)} nota={item.nota} adicionado={item.adicionado} serie={item.tipo === 'series'} />} />
     </>
+  );
+}
+
+// carregando: mesmo formato do banner e das fileiras, em cinza
+function DestaqueCinza() {
+  return (
+    <View style={[s.dest, { backgroundColor: COR.superficie }]}>
+      <View style={s.destIn}>
+        <Cinza largura={120} altura={9} />
+        <Cinza largura="80%" altura={20} style={{ marginTop: 8 }} />
+        <Cinza largura="45%" altura={10} style={{ marginTop: 8 }} />
+        <Cinza largura="95%" altura={10} style={{ marginTop: 12 }} />
+        <Cinza largura="85%" altura={10} style={{ marginTop: 6 }} />
+        <View style={s.destBotoes}><Cinza largura={96} altura={32} raio={10} /><Cinza largura={96} altura={32} raio={10} /></View>
+      </View>
+    </View>
+  );
+}
+function FileirasCinza({ aviso }: { aviso: boolean }) {
+  return (
+    <View>
+      {aviso ? <Text style={s.dicaCinza}>Montando sugestões para você… na primeira vez leva alguns minutos.</Text> : null}
+      {[0, 1].map((f) => (
+        <View key={f}>
+          <Cinza largura={150} altura={12} style={{ marginLeft: 20, marginTop: 18, marginBottom: 10 }} />
+          <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 20, overflow: 'hidden' }}>
+            {Array.from({ length: 12 }, (_, i) => (
+              <View key={i}>
+                <Cinza largura={92} altura={138} raio={10} />
+                <Cinza largura={68} altura={9} raio={5} style={{ marginTop: 7 }} />
+              </View>
+            ))}
+          </View>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -356,6 +392,7 @@ const s = StyleSheet.create({
   pilulaTxt: { fontFamily: FONTE.texto, fontSize: 12.5, color: COR.mudo },
   hora: { fontFamily: FONTE.titulo, fontSize: 14, color: COR.texto },
   info: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  dicaCinza: { fontFamily: FONTE.texto, fontSize: 11.5, color: COR.mudo, paddingHorizontal: 20, marginTop: 14 },
   secao: { fontFamily: FONTE.titulo, fontSize: 13.5, color: COR.texto, paddingHorizontal: 20, marginTop: 16, marginBottom: 8 },
   thumb: { borderRadius: 12, overflow: 'hidden', backgroundColor: COR.superficie2 },
   tag: { position: 'absolute', top: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 7, paddingHorizontal: 8, paddingVertical: 2 },
