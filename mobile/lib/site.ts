@@ -5,7 +5,12 @@ import { gravarBloqueios, gravarOcultos } from './bloqueios';
 import { esquecerCompletos } from './xtream';
 import { ehPC } from './pc';
 
-const TIPO = ehPC ? 'pc' : 'celular'; // app de Windows aparece como computador no painel
+const TIPO = ehPC ? 'pc' : 'celular';
+// versão que vai para o painel: plataforma + começo do código da atualização (para saber se o aparelho já pegou a última)
+function versaoApp() {
+  if (ehPC) return 'pc';
+  try { const U = require('expo-updates'); const id = String(U.updateId || ''); return id ? `android·${id.slice(0, 8)}` : 'android'; } catch { return 'android'; }
+} // app de Windows aparece como computador no painel
 
 export const SITE = 'https://nexotv.farias.app.br';
 
@@ -62,5 +67,5 @@ export async function metaTemporada(titulo: string, temporada: string): Promise<
 export type Tocando = { k: 'live' | 'vod' | 'episode'; t: string; s?: string; pos?: number; dur?: number; paused?: boolean } | null;
 export async function status(tela: string, tocando: Tocando) {
   const a = await aparelho();
-  postJson('/api/status', { mac: a.mac, key: a.key, screen: tela, playing: tocando, version: ehPC ? 'pc' : 'android', kind: TIPO }).catch(() => {});
+  postJson('/api/status', { mac: a.mac, key: a.key, screen: tela, playing: tocando, version: versaoApp(), kind: TIPO }).catch(() => {});
 }

@@ -235,7 +235,7 @@ async function openDev(d, aba) {
   $('#lbl').value = d.label || ''; $('#kind').value = d.kind || 'tv';
   $('#adult-block').checked = !!d.adult_block;
   $('#pending').hidden = !d.pending;
-  $('#dlg-info').innerHTML = [['Tipo', { celular: 'Celular', pc: 'Computador' }[d.kind] || 'TV'], ['Modelo', d.model || '—'], ['Endereço (MAC)', `<span class="mono">${esc(d.mac)}</span>`],
+  $('#dlg-info').innerHTML = [['Tipo', { celular: 'Celular', pc: 'Computador' }[d.kind] || 'TV'], ['Modelo', d.model || '—'], ['Versão do app', d.status && d.status.version ? `<span class="mono">${esc(d.status.version)}</span>` : '—'], ['Endereço (MAC)', `<span class="mono">${esc(d.mac)}</span>`],
     ['Cadastrado em', fmt(d.created_at)], ['Último contato', `${fmt(d.status_at || d.last_seen)} (${ago(d.status_at || d.last_seen)})`], ['Backups guardados', d.backups || 0]]
     .map(([k, v]) => `<dt>${k}</dt><dd>${typeof v === 'string' && v.startsWith('<') ? v : esc(v)}</dd>`).join('');
   const others = devices.filter((x) => x.mac !== d.mac);

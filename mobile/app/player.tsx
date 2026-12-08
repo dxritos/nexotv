@@ -235,10 +235,12 @@ export default function Player() {
 
   // "Agora" no painel: antes ia 1 s depois de abrir (ainda carregando = "pausado") e só repetia a cada 60 s
   const ultStatus = useRef<{ em: number; paused: boolean | null }>({ em: 0, paused: null });
+  const pausouAqui = useRef(false);
   const mandarStatus = () => {
     const f = atual();
     if (!f || saindo.current) return;
-    const paused = !player.playing && player.status === 'readyToPlay'; // carregando não é pausa
+    // "pausado" só quando a pessoa apertou pausar (no Android o player diz "parado" enquanto carrega/recupera o sinal)
+    const paused = pausouAqui.current && !player.playing;
     const ag = Date.now(), u = ultStatus.current;
     if (u.paused === paused && ag - u.em < 55000) return;
     if (ag - u.em < 3000) return; // no máximo um envio a cada 3 s
@@ -246,7 +248,7 @@ export default function Player() {
     const vivo = f.tipo === 'live'; // canal ao vivo: sem tempo/duração (a "duração" era a janela do ao vivo)
     status('player', { k: f.tipo, t: f.titulo, s: f.sub, pos: vivo ? 0 : Math.floor(player.currentTime || 0), dur: vivo ? 0 : Math.floor(player.duration || 0), paused });
   };
-  useEffect(() => { ultStatus.current = { em: 0, paused: null }; }, [faixa?.url]);
+  useEffect(() => { ultStatus.current = { em: 0, paused: null }; pausouAqui.current = false; }, [faixa?.url]);
 
   // relógio: posição na tela, salvar a cada 10 s, marcar visto, card do próximo episódio, status no painel
   useEffect(() => {
@@ -431,7 +433,7 @@ export default function Player() {
     if (pc) pc.telaCheia();
     else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
   };
-  const pausar = () => { if (player.playing) player.pause(); else player.play(); mostrarUi(!player.playing ? false : true); };
+  const pausar = () => { if (player.playing) { pausouAqui.current = true; player.pause(); } else { pausouAqui.current = false; player.play(); } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
   const pular = (s: number, semUi = false) => { player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
   const trocarCanal = (d: number) => { const f = avancar(d); if (f) setFaixa(f); };
   const ir = (i: number) => { setPainel(''); const f = irPara(i); if (f) setFaixa(f); };
