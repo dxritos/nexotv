@@ -14,7 +14,7 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { CHEIO } from '@/lib/pc';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
 import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, removerRecente, type Prefs } from '@/lib/armazem';
 import { abrirMini, fecharMini, miniAtual } from '@/lib/mini';
@@ -26,12 +26,13 @@ import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/li
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
-import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
+import { logAviso, logErro, logInfo, semSenha } from '@/lib/log';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -119,7 +120,13 @@ export default function Player() {
     hls.soltar();
     if (usaHlsJs(f.url) && !arquivoDe(f.url)) {
       player.replace(null);
-      hls.ligar(() => videoDoRef(video), f.url, (d) => { if (pc && !saindo.current) abrirNoMpvRef.current?.(); else setMsg(`Não foi possível reproduzir. ${d}`); });
+      hls.ligar(() => videoDoRef(video), f.url, (d) => {
+        if (saindo.current) return;
+        logErro('player', `HLS falhou (${d}): ${[f.titulo, f.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(f.url) });
+        // PC: não abre mais o player completo sozinho (abria em tela cheia do nada): oferece no cartão
+        setCarregando(false); setMsg(`Não foi possível reproduzir. ${d}`);
+        if (pc) setDicaMpv('erro');
+      });
       return;
     }
     player.replace(fonte(f)); player.play();
@@ -128,6 +135,7 @@ export default function Player() {
   // limite de telas da conta atingido: para o vídeo e explica (sem ficar reconectando)
   const negarTela = (m: string) => {
     tentativas.current = TENTATIVAS + 1;
+    logAviso('telas', m);
     hls.soltar();
     try { player.pause(); player.replace(null); } catch { /* ok */ }
     setCarregando(false); setMsg(m);
@@ -182,6 +190,7 @@ export default function Player() {
   useEffect(() => {
     if (!faixa || !lista) return;
     tentativas.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
+    logInfo('player', `Abriu ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { tipo: faixa.tipo, fonte: semSenha(faixa.url) });
     setCardProx(''); setMsg(''); setCarregando(true); setPos(0); setDur(0);
     (async () => {
       // progresso desta lista; se não tiver, o do mesmo título visto em outra lista
@@ -204,7 +213,7 @@ export default function Player() {
     // telas simultâneas: pega a vaga desta tela no site (arquivo baixado não usa conexão da lista)
     if (arquivoDe(faixa.url)) soltarTela();
     else { const fx = faixa; pegarTela(lista, [fx.titulo, fx.sub].filter(Boolean).join(' · ')).then((m) => { if (m && atual()?.url === fx.url && !saindo.current) negarTela(m); }); }
-    if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv(); return; }
+    if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv('Ajustes: sempre no player completo'); return; }
     if (iniciado.current || (usaHlsJs(faixa.url) && !arquivoDe(faixa.url))) carregar(faixa);
     iniciado.current = true;
     mostrarUi();
@@ -213,6 +222,7 @@ export default function Player() {
   useEffect(() => {
     const st = player.addListener('statusChange', ({ status: s, error }) => {
       if (s === 'readyToPlay') {
+        if (tentativas.current > 0 && tentativas.current <= TENTATIVAS) logInfo('player', `Voltou a tocar depois de ${tentativas.current} tentativa(s)`);
         setCarregando(false); setMsg(''); tentativas.current = 0;
         if (Platform.OS === 'web' && !comecou.current) { comecou.current = true; if (!player.playing) player.play(); }
         if (retomar.current > 0) { player.currentTime = retomar.current; retomar.current = 0; }
@@ -221,9 +231,13 @@ export default function Player() {
       } else if (s === 'loading') setCarregando(true);
       else if (s === 'error') {
         if (saindo.current) return;
-        // PC: formato que o Chromium não toca (.ts, codec) → player completo direto, sem ficar reconectando
-        const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado
-        if (pc && faixa && (precisaMpv(faixa.url) || cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) { abrirNoMpv(); return; }
+        const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado (ou servidor falhou)
+        const nome = [faixa?.titulo, faixa?.sub].filter(Boolean).join(' · ');
+        logErro('player', `Falha ao tocar ${nome}: ${error?.message || 'sem detalhe'}${cod ? ` (código ${cod})` : ''} · tentativa ${tentativas.current + 1}`, { fonte: semSenha(faixa?.url) });
+        // PC: só vai direto para o player completo o que o Chromium nunca toca (.ts, .avi…).
+        // Código 3/4 também aparece quando o servidor da lista pisca: aí reconecta e só oferece o player completo no cartão.
+        if (pc && faixa && precisaMpv(faixa.url)) { abrirNoMpv('formato que o player embutido não toca'); return; }
+        if (pc && (cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) setDicaMpv('erro');
         // 1ª falha: confere o limite de telas da conta antes de insistir
         if (tentativas.current === 0 && lista && !arquivoDe(faixa?.url || '')) {
           avisoLimite(lista).then((a) => {
@@ -240,6 +254,7 @@ export default function Player() {
           setTimeout(() => { if (faixa && !saindo.current && tentativas.current <= TENTATIVAS) carregar(faixa); }, 3000);
         } else {
           setCarregando(false);
+          logErro('player', `${live ? 'Canal fora do ar' : 'Não abriu'} depois de ${TENTATIVAS} tentativas: ${[faixa?.titulo, faixa?.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa?.url), erro: error?.message || '' });
           setMsg(live ? 'Este canal está fora do ar agora. Escolha outro em Canais.' : `Não foi possível reproduzir. ${error?.message || ''}`);
           if (pc) setDicaMpv('erro');
         }
@@ -252,7 +267,7 @@ export default function Player() {
       if (!lista || !faixa) return;
       terminou(faixa);
       guardarPosicao(lista.id, faixa.url, 0, 0); salvarPosicaoG(chaveFaixa(faixa), 0, 0);
-      if (faixa.tipo === 'episode' && proxima() && autoProx) setFaixa(avancar(1)); else sair();
+      if (faixa.tipo === 'episode' && proxima() && autoProx) { logInfo('proximo', `Fim do episódio: abriu o próximo sozinho (${proxima()?.sub || ''})`); setFaixa(avancar(1)); } else sair();
     });
     return () => { st.remove(); pl.remove(); fim.remove(); ta.remove(); tl.remove(); };
   }, [player, faixa, lista, autoProx]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -290,7 +305,10 @@ export default function Player() {
         const mc = marcasRef.current?.credits;
         if (mc && mc[0] > d * 0.7 && mc[0] < d) cred = Math.max(20, d - mc[0]);
         if (d - p <= cred) terminou(faixa);
-        if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => (c === '' ? 'mostrar' : c));
+        if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => {
+          if (c === '') logInfo('proximo', `Card do próximo episódio a ${Math.round(d - p)} s do fim (créditos ${mc ? 'marcados na TheIntroDB' : 'estimados'})`);
+          return c === '' ? 'mostrar' : c;
+        });
       }
       if (live && ciclo % 30 === 0) setTick((t) => t + 1);
       // PC: som AC3/DTS ou imagem HEVC que o Chromium não decodifica → oferece o player completo
@@ -300,7 +318,7 @@ export default function Player() {
           // faixa de som que o Chromium não decodifica nem aparece em audioTracks: vídeo andando e 0 bytes de som
           const semSom = v.webkitAudioDecodedByteCount === 0 && v.webkitVideoDecodedByteCount > 0;
           const semImg = !live && v.videoWidth === 0 && (v.videoTracks?.length || 0) > 0;
-          if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); }
+          if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); logAviso('player', `${semSom ? 'Sem som (AC3/DTS?)' : 'Sem imagem (HEVC?)'} no player embutido: ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) }); }
         }
       }
       if (ciclo >= 3) mandarStatus(); // manda quando muda (tocando/pausado) e, parado no mesmo estado, a cada ~1 min
@@ -312,9 +330,14 @@ export default function Player() {
   const durOk = dur > 0;
   useEffect(() => {
     if (!faixa || faixa.tipo !== 'episode' || !durOk) return;
-    let vivo = true;
-    marcasDo(faixa, player.duration || 0).then((m) => { if (vivo) setMarcas(m); });
-    return () => { vivo = false; };
+    let vivo = true, t: ReturnType<typeof setTimeout> | undefined;
+    // falha de rede: tenta de novo em 10 s e 30 s (antes ficava o episódio inteiro sem o botão de pular)
+    const tentar = (n: number) => marcasDo(faixa, player.duration || 0).then((m) => {
+      if (!vivo) return;
+      if (m) setMarcas(m); else if (n < 2) t = setTimeout(() => tentar(n + 1), n ? 30000 : 10000);
+    });
+    tentar(0);
+    return () => { vivo = false; clearTimeout(t); };
   }, [faixa, durOk]); // eslint-disable-line react-hooks/exhaustive-deps
   const pulo = !pip && !painel ? pularAgora(marcas, pos) : null;
 
@@ -390,10 +413,14 @@ export default function Player() {
     if (legExt && faixa) { setLegExt(null); gravarEscolha(faixa.url, null); }
     setTick((x) => x + 1);
   }
-  function ajustarAtraso(d: number) {
-    const n = Math.round((atraso + d) * 10) / 10;
-    setAtraso(n);
-    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala });
+  const pulso = useRef(new Animated.Value(0)).current;
+  function ajustarAtraso(d: number | null) {
+    const n = d === null ? 0 : Math.round((atraso + d) * 10) / 10;
+    const e = d === null ? 1 : escala;
+    setAtraso(n); setEscala(e);
+    if (d === null) pontoSinc.current = null;
+    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala: e });
+    pulso.setValue(1); Animated.timing(pulso, { toValue: 0, duration: 450, useNativeDriver: true }).start();
   }
   // sincronizar pela fala: você toca na fala que acabou de ouvir.
   // 1 toque acerta o atraso; um 2º toque bem mais adiante (5+ min) corrige também a velocidade (legenda que escorrega)
@@ -401,8 +428,8 @@ export default function Player() {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
     const p0 = pontoSinc.current;
-    // 1 toque: atraso + velocidade deduzida pela duração (vídeo de 25 quadros com legenda de 23,976 escorrega ~2,5 s/min)
-    let { escala: a, atraso: b } = escalaPorAncora(legExt.cues, player.duration || 0, c, v);
+    // 1 toque: só o atraso, com a velocidade que já está (adivinhar a velocidade pela duração errava e a legenda escorregava)
+    let a = escala, b = v - escala * c;
     // 2º toque bem adiante (3+ min): mede a velocidade de verdade entre os dois pontos
     if (p0 && Math.abs(v - p0.v) > 180 && Math.abs(c - p0.c) > 60) {
       const na = (v - p0.v) / (c - p0.c);
@@ -411,7 +438,8 @@ export default function Player() {
     pontoSinc.current = { c, v };
     setEscala(a); setAtraso(Math.round(b * 100) / 100);
     gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: Math.round(b * 100) / 100, escala: a });
-    setPainel(''); setDicaSinc(false); avisar(a !== 1 ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}×${p0 ? ' (2º ponto)' : ''}`);
+    setPainel(''); setDicaSinc(false); avisar(a !== escala ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
   }
   // fala que a legenda acha que é agora: a lista de sincronia abre nela
   const idxAgora = () => {
@@ -429,10 +457,11 @@ export default function Player() {
     router.back();
   }
   // PC: abre no mpv; ao fechar a janela dele, salva onde parou e volta para a tela anterior
-  const abrirNoMpv = async () => {
+  const abrirNoMpv = async (motivo = 'você escolheu') => {
     if (!pc || !faixa || noMpvRef.current) return;
     noMpvRef.current = true;
     const f = faixa;
+    logAviso('mpv', `Abriu no player completo (${motivo}): ${[f.titulo, f.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(f.url) });
     const neg = await pegarTela(lista, [f.titulo, f.sub].filter(Boolean).join(' · '));
     if (neg) { noMpvRef.current = false; negarTela(neg); return; }
     const inicio = live ? 0 : player.currentTime || retomar.current || 0;
@@ -441,7 +470,7 @@ export default function Player() {
     try { player.pause(); player.replace(null); } catch { /* ok */ }
     setNoMpv(true); setDicaMpv(''); setMsg(''); setCarregando(false);
     const r = await pc.mpv({ url: f.url, titulo: [f.titulo, f.sub].filter(Boolean).join(' · '), inicio });
-    if (!r.ok) { noMpvRef.current = false; setNoMpv(false); setMsg(r.erro || 'Não foi possível abrir o player completo.'); return; }
+    if (!r.ok) { logErro('mpv', `Player completo não abriu: ${r.erro || 'sem detalhe'}`); noMpvRef.current = false; setNoMpv(false); setMsg(r.erro || 'Não foi possível abrir o player completo.'); return; }
     if (lista && !live && r.pos) {
       const p0 = Math.floor(r.pos), d0 = Math.floor(r.dur || 0);
       guardarPosicao(lista.id, f.url, p0, d0); salvarPosicaoG(chaveFaixa(f), p0, d0);
@@ -451,7 +480,7 @@ export default function Player() {
     soltarTela();
     router.back();
   };
-  abrirNoMpvRef.current = abrirNoMpv;
+  abrirNoMpvRef.current = () => abrirNoMpv();
   // janelinha: no celular, o PiP do Android; no PC, a janela flutuante do Chromium (fica por cima dos outros programas)
   const abrirJanelinha = () => {
     if (ehPC && pc) pc.telaCheia(false);
@@ -719,7 +748,7 @@ export default function Player() {
           <Text style={s.dicaTit}>{dicaMpv === 'som' ? 'Sem som?' : dicaMpv === 'imagem' ? 'Sem imagem?' : 'Tentar no player completo?'}</Text>
           <Text style={s.dicaSub}>{dicaMpv === 'erro' ? 'O player completo toca formatos que este não abre.' : 'Este vídeo usa um formato que o player embutido não toca. O player completo toca.'}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={abrirNoMpv} testID="abrir-mpv"><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Player completo</Text></Pressable>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => abrirNoMpv(dicaMpv === 'som' ? 'sem som no embutido' : dicaMpv === 'imagem' ? 'sem imagem no embutido' : 'erro no embutido')} testID="abrir-mpv"><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Player completo</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setDicaMpv('')}><Text style={s.cardBtnTxt}>Fechar</Text></Pressable>
           </View>
         </View>
@@ -856,7 +885,7 @@ export default function Player() {
       ) : null}
 
       {pulo ? (
-        <Pressable onPress={() => { player.currentTime = pulo.ate; setPos(pulo.ate); }} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
+        <Pressable onPress={() => { logInfo('abertura', `Pulou ${pulo.tipo} de ${Math.round(pos)} s para ${Math.round(pulo.ate)} s: ${faixa?.titulo || ''} ${faixa?.sub || ''}`); player.currentTime = pulo.ate; setPos(pulo.ate); }} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
           <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
           <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
         </Pressable>
@@ -865,9 +894,9 @@ export default function Player() {
         <View style={s.card}>
           <Text style={s.cardRot}>PRÓXIMO EPISÓDIO</Text>
           <Text style={s.cardTit} numberOfLines={1}>{prox.sub}</Text>
-          <Text style={s.cardSub}>{dur - pos > 60 ? 'Créditos a seguir' : `Começa em ${Math.ceil(dur - pos)} s`}</Text>
+          <Text style={s.cardSub}>{autoProx ? `Começa em ${contagem(dur - pos)}` : 'Créditos a seguir'}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { if (lista && faixa) terminou(faixa); setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { logInfo('proximo', `Assistir agora (faltavam ${Math.round(dur - pos)} s)`); if (lista && faixa) terminou(faixa); setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setCardProx('fechado')}><Text style={s.cardBtnTxt}>Ver créditos</Text></Pressable>
           </View>
         </View>
@@ -896,11 +925,18 @@ export default function Player() {
                   </Pressable>
                   <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala que você acabou de ouvir. Se escorregar com o tempo, faça de novo mais adiante no episódio. Ajuste fino:</Text>
                   <View style={s.sinc}>
-                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(-0.5)}><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
-                    <Text style={s.sincVal}>{atraso === 0 && escala === 1 ? 'Sem ajuste' : 'Ajustada'}</Text>
-                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(0.5)}><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
+                    <Pressable style={({ pressed }) => [s.sincBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(-0.5)} testID="sinc-menos"><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
+                    <Animated.View style={{ alignItems: 'center', transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }] }}>
+                      <Text style={[s.sincVal, atraso !== 0 && { color: COR.roxoClaro }]} testID="sinc-valor">{atraso === 0 ? '0,0 s' : `${atraso > 0 ? '+' : '−'}${Math.abs(atraso).toFixed(1).replace('.', ',')} s`}</Text>
+                      <Text style={s.sincSub}>{atraso === 0 ? 'original' : atraso > 0 ? 'legenda atrasada' : 'legenda adiantada'}</Text>
+                    </Animated.View>
+                    <Pressable style={({ pressed }) => [s.sincBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(0.5)} testID="sinc-mais"><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
                   </View>
                   <Text style={s.painelVazio}>"+" se a legenda aparece antes da fala, "−" se aparece depois.</Text>
+                  <Text style={s.painelVazio}>Velocidade da legenda: {escala === 1 ? 'original' : `corrigida (${nomeRazao(escala)})`}</Text>
+                  {atraso !== 0 || escala !== 1 ? (
+                    <Pressable onPress={() => ajustarAtraso(null)} hitSlop={8} testID="sinc-zerar"><Text style={[s.painelVazio, { color: COR.roxoClaro, marginTop: 8 }]}>Voltar ao original (0,0 s)</Text></Pressable>
+                  ) : null}
                 </>
               ) : null}
               {busca.st === '' ? (
@@ -1054,6 +1090,18 @@ function Pilula({ icone, txt, onPress, direita }: { icone: keyof typeof Ionicons
     </Pressable>
   );
 }
+/** contagem do card do próximo episódio: 1:42 ou 42 s */
+function contagem(seg: number) {
+  const t = Math.max(0, Math.ceil(seg));
+  return t >= 60 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `${t} s`;
+}
+/** nome da correção de velocidade da legenda (quadros por segundo) */
+function nomeRazao(a: number) {
+  const r: [number, string][] = [[23.976 / 25, '23,976 → 25 q/s'], [25 / 23.976, '25 → 23,976 q/s'], [24 / 25, '24 → 25 q/s'], [25 / 24, '25 → 24 q/s'], [23.976 / 24, '23,976 → 24 q/s'], [24 / 23.976, '24 → 23,976 q/s']];
+  const m = r.find(([x]) => Math.abs(x - a) < 0.0005);
+  return m ? m[1] : `${a.toFixed(3).replace('.', ',')}×`;
+}
+
 function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[s.opcao, on && { backgroundColor: COR.roxo }]}>
@@ -1134,7 +1182,9 @@ const s = StyleSheet.create({
   sinc: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
   sincBtn: { height: 34, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COR.superficie2 },
   sincBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
-  sincVal: { fontFamily: FONTE.textoForte, fontSize: 12.5, color: '#FFF' },
+  sincVal: { fontFamily: FONTE.titulo, fontSize: 15, color: '#FFF', fontVariant: ['tabular-nums'] },
+  sincSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 1 },
+  sincBtnOn: { backgroundColor: COR.roxo, transform: [{ scale: 0.94 }] },
   buscarBtn: { height: 40, borderRadius: 11, marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: COR.roxo },
   buscarTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
   legOp: { minHeight: 48, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: 'transparent' },

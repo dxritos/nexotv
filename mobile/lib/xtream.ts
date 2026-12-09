@@ -2,6 +2,7 @@
 import { cache, type Item, type Lista, type Tipo } from './armazem';
 import { bloqueadasDa, ocultosDa } from './bloqueios';
 import { anotar, limparRastro } from './rastro';
+import { logErro } from './log';
 
 export type Conta = { base: string; user: string; pass: string } | null;
 export type Categoria = { id: string; nome: string };
@@ -30,6 +31,10 @@ async function json(url: string, ms = 30000) {
     if (!r.ok) throw new Error(`O servidor respondeu ${r.status}`);
     return await r.json();
   } catch (e: any) {
+    // só o servidor e a ação (nunca usuário/senha)
+    let onde = '?';
+    try { const u = new URL(url); onde = `${u.host} ${u.searchParams.get('action') || 'login'}`; } catch { /* ok */ }
+    logErro('lista', `Servidor da lista falhou (${onde}): ${e?.name === 'AbortError' ? `não respondeu em ${ms / 1000} s` : e?.message || e}`);
     throw new Error(e?.name === 'AbortError' ? 'O servidor da lista demorou demais para responder.' : 'Não foi possível falar com o servidor da lista.');
   } finally {
     clearTimeout(t);

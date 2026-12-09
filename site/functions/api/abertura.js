@@ -1,6 +1,6 @@
 // GET /api/abertura?mac&key&title=&s=&e=&dur=  -> { intro: [ini, fim] | null, recap, credits } em segundos
 // Fonte: TheIntroDB (marcações da comunidade, por episódio). Resultado fica no cache da Cloudflare (não usa o D1).
-import { json, fail, deviceAuth } from '../../src/lib.js';
+import { json, fail, deviceAuth, termLog } from '../../src/lib.js';
 import { cleanTitle, tmdbId } from './meta.js';
 
 const API = 'https://api.theintrodb.org/v4/media';
@@ -31,25 +31,44 @@ export async function onRequestGet({ request, env, ctx }) {
   if (!(s >= 0) || !(e >= 0) || q.get('s') === '' || q.get('e') === '') return fail('Episódio inválido.');
   const { title, year } = cleanTitle(q.get('title') || '');
   if (title.length < 2) return fail('Título inválido.');
-  const dur = Math.max(0, Number(q.get('dur')) || 0);
+  const d0 = Number(q.get('dur'));
+  const dur = Number.isFinite(d0) && d0 > 0 ? d0 : 0; // vídeo sem duração conhecida (Infinity) não vai para a TheIntroDB
   const k = `a1|${title.toLowerCase()}|${year}|${s}|${e}|${Math.round(dur / 60)}`;
   const c = await doCache(k);
   if (c) return json(c);
 
   let out = { intro: null, recap: null, credits: null };
-  const id = await tmdbId(env, 'tv', title, year).catch(() => null);
-  if (id) {
-    const u = `${API}?tmdb_id=${id}&season=${s}&episode=${e}${dur > 60 ? `&duration_ms=${Math.round(dur * 1000)}` : ''}`;
-    try {
-      const r = await fetch(u, { headers: { 'user-agent': 'NexoTV/1.0' }, signal: AbortSignal.timeout(8000) });
-      if (r.ok) {
-        const j = await r.json();
-        out = { intro: trecho(j.intro, dur), recap: trecho(j.recap, dur), credits: trecho(j.credits, dur) };
-      } else if (r.status !== 404) {
-        return json(out); // limite/erro da base: não guarda, tenta de novo depois
-      }
-    } catch { return json(out); }
+  const ep = `${title} T${s} E${e}`;
+  const log = (nivel, msg, info) => termLog(env, a.mac, 'site', [{ nivel, cat: 'abertura', msg: `${ep}: ${msg}`, ctx: info }]);
+  let id;
+  try { id = await tmdbId(env, 'tv', title, year); }
+  catch (err) {
+    // TMDB fora/lento: não guarda o "vazio" (antes ficava 24 h sem botão de pular por uma falha de segundos)
+    await log('erro', `TMDB falhou (${err?.message || err}) — tenta de novo no próximo episódio`, { year });
+    return json(out);
   }
-  guardar(ctx, k, out, out.intro || out.recap || out.credits ? TTL_OK : TTL_VAZIO);
+  if (!id) {
+    await log(env.TMDB_KEY ? 'aviso' : 'erro', env.TMDB_KEY ? 'série não encontrada no TMDB (sem marcações)' : 'segredo TMDB_KEY não configurado no Cloudflare', { year });
+    guardar(ctx, k, out, TTL_VAZIO);
+    return json(out);
+  }
+  const u = `${API}?tmdb_id=${id}&season=${s}&episode=${e}${dur > 60 ? `&duration_ms=${Math.round(dur * 1000)}` : ''}`;
+  try {
+    const r = await fetch(u, { headers: { 'user-agent': 'NexoTV/1.0' }, signal: AbortSignal.timeout(8000) });
+    if (r.ok) {
+      const j = await r.json();
+      out = { intro: trecho(j.intro, dur), recap: trecho(j.recap, dur), credits: trecho(j.credits, dur) };
+    } else if (r.status !== 404) {
+      await log('erro', `TheIntroDB respondeu ${r.status} — não guardado, tenta de novo depois`, { tmdb: id, dur });
+      return json(out); // limite/erro da base: não guarda, tenta de novo depois
+    }
+  } catch (err) {
+    await log('erro', `TheIntroDB não respondeu (${err?.name === 'TimeoutError' ? 'tempo esgotado' : err?.message || err})`, { tmdb: id, dur });
+    return json(out);
+  }
+  const tem = out.intro || out.recap || out.credits;
+  const f = (t) => (t ? `${t[0]}–${t[1]} s` : '—');
+  await log(tem ? 'info' : 'aviso', tem ? `marcações: abertura ${f(out.intro)} · resumo ${f(out.recap)} · créditos ${f(out.credits)}` : 'episódio sem marcação no TheIntroDB', { tmdb: id, dur });
+  guardar(ctx, k, out, tem ? TTL_OK : TTL_VAZIO);
   return json(out);
 }

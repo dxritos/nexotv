@@ -57,7 +57,7 @@ async function boot() {
 function entrar(user) {
   $('#who').textContent = user; show('panel');
   const h = location.hash.slice(1);
-  ir(['geral', 'aparelhos', 'listas', 'canais', 'assistidos', 'logs'].includes(h) ? h : 'geral');
+  ir(['geral', 'aparelhos', 'listas', 'canais', 'assistidos', 'logs', 'terminal'].includes(h) ? h : 'geral');
   carregarAparelhos();
 }
 $('#login-form').addEventListener('submit', async (e) => {
@@ -84,11 +84,12 @@ function ir(v) {
   else if (v === 'canais' && ch.pid) acompanharCelular(true);
   if (v === 'assistidos') carregarAssistidos();
   if (v === 'logs' && !carregado.logs) { carregado.logs = 1; carregarLogs(true); }
+  if (v === 'terminal') abrirTerminal();
   window.scrollTo(0, 0);
 }
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]');
-  if (g) { ir(g.dataset.go); return; }
+  if (g) { if (g.dataset.nivel != null) filtrarTerminal(g.dataset.nivel); ir(g.dataset.go); return; }
   if (e.target.closest('[data-refresh]')) atualizar();
 });
 function atualizar() {
@@ -168,15 +169,16 @@ setInterval(() => { if (!document.hidden && !$('#view-panel').hidden && !$('#dlg
 async function carregarGeral() {
   try {
     const o = await api('GET', { action: 'overview' });
-    const k = (b, s, small, go, cls = '') => `<button class="kpi" type="button" data-go="${go}"><b>${b}</b><span>${s}</span>${small ? `<small class="${cls}">${small}</small>` : ''}</button>`;
+    const k = (b, s, small, go, cls = '') => `<button class="kpi" type="button" data-go="${go}"${go === 'terminal' ? ' data-nivel="erro"' : ''}><b>${b}</b><span>${s}</span>${small ? `<small class="${cls}">${small}</small>` : ''}</button>`;
     $('#kpis').innerHTML = k(o.aparelhos, 'Aparelhos', `${o.online} online agora`, 'aparelhos', o.online ? 'good' : '')
       + k(o.listas, 'Listas', o.vencendo ? `${o.vencendo} vencendo em 7 dias` : 'nenhuma vencendo', 'listas', o.vencendo ? 'warn' : '')
-      + k(o.erros24, 'Erros em 24 h', 'enviados pelos aparelhos', 'logs', o.erros24 ? 'bad' : '')
+      + k(o.erros24, 'Erros em 24 h', o.erros24 ? 'abrir o terminal' : 'nenhum erro registrado', 'terminal', o.erros24 ? 'bad' : '')
       + k(o.ocultos, 'Canais ocultos', o.acessosErrados ? `${o.acessosErrados} senha(s) errada(s) no painel (7 dias)` : 'teste e oculte canais fora', o.acessosErrados ? 'canais' : 'canais', o.acessosErrados ? 'bad' : '')
       + k(o.assistindo ?? 0, 'Assistindo agora', o.assistindo ? 'com vídeo tocando' : 'nenhum vídeo tocando', 'assistidos', o.assistindo ? 'good' : '')
       + k(o.minutos24 ? fmtDur(o.minutos24 * 60) : '0 min', 'Assistido em 24 h', 'somando todos os aparelhos', 'assistidos');
     $('#nav-li').textContent = o.listas || '';
     $('#nav-ca').textContent = o.ocultos || '';
+    $('#nav-te').textContent = o.erros24 || ''; $('#nav-te').classList.toggle('alerta', !!o.erros24);
     $('#ov-sub').textContent = `${o.aparelhos} aparelho(s), ${o.online} online · atualizado agora`;
   } catch { /* sem resumo */ }
   desenharAgora();
@@ -1213,6 +1215,9 @@ function preencherFiltroLogs() {
   const v = $('#log-dev').value;
   $('#log-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
   $('#log-dev').value = v;
+  const vt = $('#term-dev').value;
+  $('#term-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
+  $('#term-dev').value = vt;
   const va = $('#as-dev').value;
   $('#as-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
   $('#as-dev').value = va;
@@ -1270,6 +1275,79 @@ $('#logout-all').addEventListener('click', async () => {
   if (!confirm('Encerrar o acesso ao painel em todos os aparelhos (inclusive este)?')) return;
   await api('POST', null, { action: 'logoutall' }).catch(() => {});
   show('login');
+});
+
+// ---------- terminal ----------
+// Linhas do term_log (apps + site). Ao vivo: pergunta só as novas a cada 4 s enquanto a tela está aberta.
+const term = { linhas: [], ult: 0, prim: 0, nivel: '', origem: '', vivo: true, timer: 0, carregando: false };
+const ORIG_T = { android: 'celular', pc: 'pc', tv: 'tv', site: 'site', app: 'app' };
+const NV_T = { erro: 'ERRO', aviso: 'AVISO', info: 'INFO' };
+const hora = (t) => new Date(t * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(',', '');
+function filtrarTerminal(n) {
+  term.nivel = n || '';
+  $$('#term-n button').forEach((b) => b.classList.toggle('on', b.dataset.f === term.nivel));
+  term.linhas = []; term.ult = term.prim = 0;
+}
+function paramsTerm() {
+  const p = { action: 'terminal' };
+  if (term.nivel) p.nivel = term.nivel;
+  if (term.origem) p.origem = term.origem;
+  if ($('#term-dev').value) p.mac = $('#term-dev').value;
+  if ($('#term-q').value.trim()) p.q = $('#term-q').value.trim();
+  return p;
+}
+const ctxTxt = (c) => { if (!c) return ''; try { return JSON.stringify(JSON.parse(c), null, 1).replace(/^\{\n?|\n?\}$/g, '').replace(/\n\s*/g, ' · '); } catch { return c; } };
+const linhaTerm = (x) => `<div class="term-l ${x.nivel}" data-id="${x.id}"><time>${hora(x.at)}</time><span class="nv">${NV_T[x.nivel] || x.nivel}</span><span class="or">${esc(ORIG_T[x.origem] || x.origem)}</span><span class="ap">${esc(x.aparelho || '')}</span><span class="tx">${x.cat ? `<b>[${esc(x.cat)}]</b> ` : ''}${esc(x.msg)}${x.ctx ? `<span class="term-ctx">${esc(ctxTxt(x.ctx))}</span>` : ''}</span></div>`;
+function desenharTerm(rolar) {
+  const box = $('#term'), noFim = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  $('#term-l').innerHTML = term.linhas.length ? term.linhas.map(linhaTerm).join('') : '<p class="term-vazio">$ nada registrado com esse filtro ainda.</p>';
+  if (rolar || noFim) box.scrollTop = box.scrollHeight;
+}
+async function puxarTerm(modo) {
+  if (term.carregando) return; term.carregando = true;
+  const p = paramsTerm();
+  if (modo === 'novas' && term.ult) p.depois = term.ult;
+  if (modo === 'antigas') p.antes = term.prim;
+  try {
+    const r = await api('GET', p);
+    if (modo === 'antigas') { term.linhas = r.linhas.concat(term.linhas); $('#term-mais').hidden = !r.mais; }
+    else if (modo === 'novas' && term.ult) term.linhas = term.linhas.concat(r.linhas).slice(-2000);
+    else { term.linhas = r.linhas; $('#term-mais').hidden = !r.mais; }
+    if (term.linhas.length) { term.ult = term.linhas[term.linhas.length - 1].id; term.prim = term.linhas[0].id; }
+    $('#term-sub').textContent = `${r.erros24} erro(s) e ${r.avisos24} aviso(s) nas últimas 24 h · ${term.vivo ? 'ao vivo' : 'pausado'}`;
+    if (modo !== 'antigas') desenharTerm(modo === 'tudo'); else { const box = $('#term'), h = box.scrollHeight; desenharTerm(false); box.scrollTop = box.scrollHeight - h; }
+  } catch (err) { if (modo === 'tudo') $('#term-l').innerHTML = `<p class="term-vazio err-txt">${esc(err.message)}</p>`; }
+  term.carregando = false;
+}
+function abrirTerminal() {
+  puxarTerm(term.ult ? 'novas' : 'tudo');
+  clearInterval(term.timer);
+  term.timer = setInterval(() => {
+    if (viewAtual !== 'terminal') { clearInterval(term.timer); return; }
+    if (term.vivo && !document.hidden) puxarTerm('novas');
+  }, 4000);
+}
+const recarregarTerm = () => { term.linhas = []; term.ult = term.prim = 0; puxarTerm('tudo'); };
+seg($('#term-n'), (f) => { term.nivel = f; recarregarTerm(); });
+seg($('#term-o'), (f) => { term.origem = f; recarregarTerm(); });
+$('#term-dev').addEventListener('change', recarregarTerm);
+let tTerm;
+$('#term-q').addEventListener('input', () => { clearTimeout(tTerm); tTerm = setTimeout(recarregarTerm, 300); });
+$('#term-mais').addEventListener('click', () => puxarTerm('antigas'));
+$('#term-l').addEventListener('click', (e) => { const l = e.target.closest('.term-l'); if (l && !getSelection().toString()) l.classList.toggle('aberto'); });
+$('#term-vivo').addEventListener('click', () => {
+  term.vivo = !term.vivo; $('#term-vivo').textContent = term.vivo ? 'Pausar' : 'Ao vivo';
+  $('#term-sub').textContent = $('#term-sub').textContent.replace(/ao vivo|pausado/, term.vivo ? 'ao vivo' : 'pausado');
+  if (term.vivo) puxarTerm('novas');
+});
+$('#term-copiar').addEventListener('click', async () => {
+  if (!term.linhas.length) return aviso('Nada para copiar.');
+  const txt = term.linhas.map((x) => `${hora(x.at)} ${(NV_T[x.nivel] || x.nivel).padEnd(5)} ${(ORIG_T[x.origem] || x.origem).padEnd(7)} ${x.aparelho || '-'} ${x.cat ? `[${x.cat}] ` : ''}${x.msg}${x.ctx ? ` {${ctxTxt(x.ctx)}}` : ''}`).join('\n');
+  try { await navigator.clipboard.writeText(txt); aviso(`${term.linhas.length} linha(s) copiadas.`, 'ok'); } catch { aviso('Não deu para copiar neste navegador.', 'err'); }
+});
+$('#term-limpar').addEventListener('click', async () => {
+  if (!confirm('Apagar todas as linhas do terminal?')) return;
+  try { await api('POST', null, { action: 'clearterm' }); recarregarTerm(); aviso('Terminal limpo.', 'ok'); } catch (err) { aviso(err.message, 'err'); }
 });
 
 // a CSP não deixa usar style="" no HTML gerado: larguras das barras vêm de data-w

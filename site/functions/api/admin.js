@@ -1,7 +1,7 @@
 // /api/admin — painel do dono (login próprio). Lista aparelhos, backups, restauração e cópia de listas.
 import {
   db, json, fail, readJson, now, normalizeMac, checkAdmin, adminUser, createAdminSession, destroyAdminSession, isAdmin,
-  saveBackup, BACKUP_MAX, adminLocked, logAdmin, sameOrigin, adminPasswordOk, destroyAllAdminSessions, normalizeUrl, isUrl, MAX_PLAYLISTS, logEvent, hashKey,
+  saveBackup, BACKUP_MAX, adminLocked, logAdmin, sameOrigin, adminPasswordOk, destroyAllAdminSessions, normalizeUrl, isUrl, MAX_PLAYLISTS, logEvent, hashKey, NIVEIS,
 } from '../../src/lib.js';
 import { contaChave, TELA_TTL } from './tela.js';
 import { adultoCelular, adultoTv, suspeita } from '../../src/adulto.js';
@@ -85,6 +85,31 @@ export async function onRequestGet({ request, env }) {
     return json({ log: results });
   }
 
+  // Terminal: linhas do term_log (apps + site). depois=<id> traz só as novas (ao vivo); antes=<id> pagina para trás.
+  if (action === 'terminal') {
+    const cond = ['1=1'], args = [];
+    const depois = Number(q.get('depois')) || 0, antes = Number(q.get('antes')) || 0;
+    if (depois) { cond.push('id > ?'); args.push(depois); }
+    if (antes) { cond.push('id < ?'); args.push(antes); }
+    const nivel = q.get('nivel') || '';
+    if (nivel === 'problemas') cond.push("nivel IN ('erro','aviso')");
+    else if (NIVEIS.includes(nivel)) { cond.push('nivel = ?'); args.push(nivel); }
+    const origem = q.get('origem') || '';
+    if (['android', 'pc', 'tv', 'site'].includes(origem)) { cond.push('origem = ?'); args.push(origem); }
+    const mac = normalizeMac(q.get('mac') || '');
+    if (mac) { cond.push('mac = ?'); args.push(mac); }
+    const busca = String(q.get('q') || '').trim().slice(0, 60);
+    if (busca) { cond.push('(msg LIKE ? OR cat LIKE ? OR ctx LIKE ?)'); args.push(`%${busca}%`, `%${busca}%`, `%${busca}%`); }
+    const LIM = 300;
+    const { results } = await d.prepare(`SELECT id, at, mac, origem, nivel, cat, msg, ctx FROM term_log WHERE ${cond.join(' AND ')} ORDER BY id DESC LIMIT ${LIM}`).bind(...args).all();
+    const { results: nomes } = await d.prepare('SELECT mac, label, kind FROM device_meta').all();
+    const nm = new Map(nomes.map((x) => [x.mac, x]));
+    for (const r of results) if (r.mac) r.aparelho = nomeAp(nm.get(r.mac) || { mac: r.mac });
+    const t = now();
+    const cont = await d.prepare("SELECT SUM(nivel = 'erro') AS erros, SUM(nivel = 'aviso') AS avisos FROM term_log WHERE at > ?").bind(t - 86400).first();
+    return json({ linhas: results.reverse(), mais: results.length === LIM, erros24: cont?.erros || 0, avisos24: cont?.avisos || 0 });
+  }
+
   // Logs completos: acessos ao painel + eventos (painel, site, aparelhos) + erros enviados pelos aparelhos
   if (action === 'logs') {
     const tipo = q.get('tipo') || 'todos';
@@ -134,7 +159,7 @@ export async function onRequestGet({ request, env }) {
       // a mesma conta (servidor + usuário, ou o mesmo link M3U) em vários aparelhos conta como uma lista só
       listas: await um(`SELECT COUNT(DISTINCT ${CONTA}) AS n FROM playlists`),
       vencendo: await um(`SELECT COUNT(DISTINCT ${CONTA}) AS n FROM playlists JOIN list_status s ON s.playlist_id = playlists.id WHERE s.ok = 1 AND s.exp > 0 AND s.exp < ?`, t + 7 * 86400),
-      erros24: await um('SELECT COUNT(*) AS n FROM diag WHERE at > ?', t - 86400),
+      erros24: await um("SELECT COUNT(*) AS n FROM term_log WHERE nivel = 'erro' AND at > ?", t - 86400),
       acessosErrados: await um('SELECT COUNT(*) AS n FROM admin_log WHERE ok = 0 AND at > ?', t - 7 * 86400),
       ocultos: await um('SELECT COUNT(*) AS n FROM chan_hide'),
       assistindo: await um("SELECT COUNT(*) AS n FROM device_status WHERE at > ? AND data LIKE '%\"t\":\"%'", t - 150),
@@ -381,8 +406,14 @@ export async function onRequestPost({ request, env }) {
     // apaga o histórico; só guarda as senhas erradas da última hora (o bloqueio contra tentativas depende delas)
     await d.prepare('DELETE FROM admin_log WHERE ok = 1 OR at <= ?').bind(now() - 3600).run();
     await d.prepare('DELETE FROM events').run();
-    if (body.erros) await d.prepare('DELETE FROM diag').run();
+    if (body.erros) { await d.prepare('DELETE FROM diag').run(); await d.prepare('DELETE FROM term_log').run(); }
     await logEvent(env, request, 'painel', body.erros ? 'Apagou todos os logs (inclusive erros dos aparelhos)' : 'Apagou os logs do painel');
+    return json({ ok: true });
+  }
+
+  if (body.action === 'clearterm') {
+    await d.prepare('DELETE FROM term_log').run();
+    await logEvent(env, request, 'painel', 'Limpou o terminal de logs');
     return json({ ok: true });
   }
 
@@ -569,7 +600,7 @@ export async function onRequestPost({ request, env }) {
   if (body.action === 'devicedel') {
     const mac = normalizeMac(body.mac);
     if (!mac) return fail('Aparelho inválido.');
-    await d.batch(['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'device_status', 'watch_log', 'device_cat_block', 'devices']
+    await d.batch(['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'term_log', 'device_status', 'watch_log', 'device_cat_block', 'devices']
       .map((t) => d.prepare(`DELETE FROM ${t} WHERE mac = ?`).bind(mac)));
     await logEvent(env, request, 'aparelho', 'Removeu o aparelho (listas e backups apagados)', mac);
     return json({ ok: true });

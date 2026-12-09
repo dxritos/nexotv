@@ -36,6 +36,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS chan_test (pid INTEGER NOT NULL, stream_id TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL DEFAULT 0, detalhe TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (pid, stream_id))`,
   `CREATE TABLE IF NOT EXISTS screen_lease (sid TEXT PRIMARY KEY, acc TEXT NOT NULL, mac TEXT NOT NULL, pid INTEGER NOT NULL DEFAULT 0, t TEXT NOT NULL DEFAULT '', inicio INTEGER NOT NULL, at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_lease_acc ON screen_lease(acc, at)`,
+  // terminal de logs: erros, avisos e eventos dos apps (celular, PC, TV) e do próprio site. Guarda 7 dias.
+  `CREATE TABLE IF NOT EXISTS term_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, mac TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'site', nivel TEXT NOT NULL DEFAULT 'info', cat TEXT NOT NULL DEFAULT '', msg TEXT NOT NULL, ctx TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS idx_term_at ON term_log(at)`,
   `CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, ok INTEGER NOT NULL, ip TEXT NOT NULL, country TEXT NOT NULL DEFAULT '', ua TEXT NOT NULL DEFAULT '')`,
 ];
 export const BACKUP_KEEP = 10;
@@ -233,6 +236,26 @@ export async function logEvent(env, request, kind, msg, mac = '', origem = 'pain
     await d.prepare('INSERT INTO events (at, kind, origem, mac, msg, ip) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(now(), kind, origem, mac || '', String(msg).slice(0, 400), request ? clientIp(request) : '').run();
     if (Math.random() < 0.05) await d.prepare('DELETE FROM events WHERE at < ?').bind(now() - 60 * 60 * 24 * 90).run();
+  } catch { /* log nunca derruba a ação */ }
+}
+
+// Linhas do terminal de logs do painel. linhas: [{ at?, nivel, cat, msg, ctx? }]
+export const NIVEIS = ['erro', 'aviso', 'info'];
+export async function termLog(env, mac, origem, linhas) {
+  try {
+    const d = await db(env);
+    const t = now();
+    const ok = linhas.filter((l) => l && l.msg).slice(0, 40);
+    if (!ok.length) return;
+    await d.batch(ok.map((l) => {
+      let at = Number(l.at) || t;
+      if (at > t + 300 || at < t - 7 * 86400) at = t;
+      const nivel = NIVEIS.includes(l.nivel) ? l.nivel : 'info';
+      const ctx = typeof l.ctx === 'string' ? l.ctx : l.ctx ? JSON.stringify(l.ctx) : '';
+      return d.prepare('INSERT INTO term_log (at, mac, origem, nivel, cat, msg, ctx) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(at, mac || '', String(origem || 'site').slice(0, 12), nivel, String(l.cat || '').slice(0, 20), String(l.msg).slice(0, 400), ctx.slice(0, 1500));
+    }));
+    if (Math.random() < 0.03) await d.prepare('DELETE FROM term_log WHERE at < ?').bind(t - 7 * 86400).run();
   } catch { /* log nunca derruba a ação */ }
 }
 
