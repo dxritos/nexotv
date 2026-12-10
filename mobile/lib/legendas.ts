@@ -6,7 +6,9 @@ import { SITE } from './site';
 
 export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean };
 export type Cue = [number, number, string];
-export type Escolha = { id: string; nome: string; atraso: number; escala?: number; v?: number };
+export type Escolha = { id: string; nome: string; atraso: number; escala?: number; v?: number; pts?: Ponto[] };
+/** ponto de sincronia: fala c (tempo da legenda) ouvida no tempo v do vídeo */
+export type Ponto = [number, number];
 
 async function get(caminho: string) {
   const a = await aparelho();
@@ -92,6 +94,30 @@ export function escalaPorAncora(cues: Cue[], dur: number, c: number, v: number):
     if (nota < melhor.nota) melhor = { escala: a, atraso: b, nota };
   }
   return melhor.nota === Infinity ? base : { escala: melhor.escala, atraso: melhor.atraso };
+}
+
+/** Sincronizar pela fala com todos os toques: com 1 ponto adivinha a velocidade pela duração;
+ * com 2+ pontos a pelo menos 60 s um do outro, mede a velocidade pela reta que passa por eles (mínimos quadrados)
+ * e ancora o atraso no último toque. Toque errado (longe da reta) é descartado. */
+export function ajustePorPontos(cues: Cue[], dur: number, pts: Ponto[]): { escala: number; atraso: number; medido: boolean; usados: Ponto[] } {
+  const ult = pts[pts.length - 1];
+  let usados = pts.slice(-8);
+  for (;;) {
+    const cs = usados.map((p) => p[0]);
+    if (usados.length < 2 || Math.max(...cs) - Math.min(...cs) < 60) break;
+    const n = usados.length, mc = cs.reduce((x, y) => x + y, 0) / n, mv = usados.reduce((x, p) => x + p[1], 0) / n;
+    let sxy = 0, sxx = 0;
+    for (const [c, v] of usados) { sxy += (c - mc) * (v - mv); sxx += (c - mc) ** 2; }
+    const bruto = sxy / sxx;
+    const pior = usados.slice(0, -1).reduce((m, p, i) => { const r = Math.abs(p[1] - (mv + bruto * (p[0] - mc))); return r > m.r ? { r, i } : m; }, { r: 0, i: -1 });
+    if (pior.r > 2.5 && usados.length > 2) { usados = usados.filter((_, i) => i !== pior.i); continue; }
+    if (!(bruto > 0.9 && bruto < 1.1)) { usados = [ult]; break; } // pontos incoerentes: recomeça do último
+    // quase 1 (diferença menor que o erro do toque): fica 1, em vez de encostar em 24/23,976
+    const a = Math.abs(bruto - 1) < 0.0015 ? 1 : razaoMedida(bruto);
+    return { escala: a, atraso: ult[1] - a * ult[0], medido: true, usados };
+  }
+  const g = escalaPorAncora(cues, dur, ult[0], ult[1]);
+  return { ...g, medido: false, usados };
 }
 
 /** 2 toques bem separados: razão medida, encostada na comum mais próxima (se estiver a menos de 0,4%) */

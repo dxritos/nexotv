@@ -26,7 +26,7 @@ import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/li
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
-import { baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { ajustePorPontos, baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
@@ -62,6 +62,7 @@ export default function Player() {
   const [atraso, setAtraso] = useState(0); // tempo do vídeo = escala × tempo da legenda + atraso
   const [escala, setEscala] = useState(1);
   const pontoSinc = useRef<{ c: number; v: number } | null>(null);
+  const pontos = useRef<[number, number][]>([]); // toques de sincronia desta legenda (guardados com a escolha)
   const [fala, setFala] = useState('');
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
@@ -77,6 +78,7 @@ export default function Player() {
   const [, setTick] = useState(0);
   const tentativas = useRef(0);
   const retomar = useRef(0);
+  const ultimaBoa = useRef(0); // último ponto que tocou de verdade: a reconexão volta para ele (antes voltava ao início)
   const esconder = useRef<ReturnType<typeof setTimeout> | null>(null);
   const video = useRef<VideoView>(null);
   const [pip, setPip] = useState(false);
@@ -189,7 +191,7 @@ export default function Player() {
   // ao trocar de faixa: posição salva, "continuar assistindo", favorito
   useEffect(() => {
     if (!faixa || !lista) return;
-    tentativas.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
+    tentativas.current = 0; ultimaBoa.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
     logInfo('player', `Abriu ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { tipo: faixa.tipo, fonte: semSenha(faixa.url) });
     setCardProx(''); setMsg(''); setCarregando(true); setPos(0); setDur(0);
     (async () => {
@@ -201,13 +203,13 @@ export default function Player() {
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
     })();
     setMarcas(null);
-    setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; setBusca({ st: '', itens: [] });
+    setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; pontos.current = []; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
       escolhaDe(f.url).then(async (e) => {
         if (!e) return;
         // escolhas antigas (sem v: 2) vinham com velocidade errada da regra anterior: volta para 1
-        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); pontos.current = e.pts || []; player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
     // telas simultâneas: pega a vaga desta tela no site (arquivo baixado não usa conexão da lista)
@@ -222,10 +224,14 @@ export default function Player() {
   useEffect(() => {
     const st = player.addListener('statusChange', ({ status: s, error }) => {
       if (s === 'readyToPlay') {
-        if (tentativas.current > 0 && tentativas.current <= TENTATIVAS) logInfo('player', `Voltou a tocar depois de ${tentativas.current} tentativa(s)`);
+        const reconectou = tentativas.current > 0 && tentativas.current <= TENTATIVAS;
+        if (reconectou) logInfo('player', `Voltou a tocar depois de ${tentativas.current} tentativa(s)`);
         setCarregando(false); setMsg(''); tentativas.current = 0;
         if (Platform.OS === 'web' && !comecou.current) { comecou.current = true; if (!player.playing) player.play(); }
-        if (retomar.current > 0) { player.currentTime = retomar.current; retomar.current = 0; }
+        if (retomar.current > 0) {
+          if (reconectou) logInfo('player', `Reconectou e voltou para ${Math.floor(retomar.current / 60)}:${String(Math.floor(retomar.current % 60)).padStart(2, '0')}`);
+          player.currentTime = retomar.current; retomar.current = 0;
+        }
         if (!live && prefs.current?.velocidade) player.playbackRate = prefs.current.velocidade;
         escolherTrilhas();
       } else if (s === 'loading') setCarregando(true);
@@ -237,7 +243,6 @@ export default function Player() {
         // PC: só vai direto para o player completo o que o Chromium nunca toca (.ts, .avi…).
         // Código 3/4 também aparece quando o servidor da lista pisca: aí reconecta e só oferece o player completo no cartão.
         if (pc && faixa && precisaMpv(faixa.url)) { abrirNoMpv('formato que o player embutido não toca'); return; }
-        if (pc && (cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) setDicaMpv('erro');
         // 1ª falha: confere o limite de telas da conta antes de insistir
         if (tentativas.current === 0 && lista && !arquivoDe(faixa?.url || '')) {
           avisoLimite(lista).then((a) => {
@@ -250,6 +255,8 @@ export default function Player() {
         if (tentativas.current > TENTATIVAS) return;
         if (tentativas.current < TENTATIVAS) {
           tentativas.current += 1;
+          // reconecta e volta para onde estava (2 s antes, para não perder a fala)
+          if (!live && ultimaBoa.current > 5) retomar.current = Math.max(retomar.current, ultimaBoa.current - 2);
           setMsg(`Sinal perdido. Reconectando (tentativa ${tentativas.current} de ${TENTATIVAS})…`);
           setTimeout(() => { if (faixa && !saindo.current && tentativas.current <= TENTATIVAS) carregar(faixa); }, 3000);
         } else {
@@ -298,7 +305,11 @@ export default function Player() {
       const d = player.duration || 0;
       setPos(p); setDur(d);
       ciclo += 1;
-      if (!live && d > 0) {
+      // já tocando com retomada pendente (a posição salva chegou depois do vídeo abrir): aplica agora
+      if (!live && retomar.current > 0 && player.playing && p > 0.5) { player.currentTime = retomar.current; retomar.current = 0; return; }
+      if (!live && d > 0 && player.playing && p > 1 && retomar.current === 0) ultimaBoa.current = p;
+      // retomada pendente (abrindo ou reconectando): a posição ainda é 0 e não pode apagar o "onde parou"
+      if (!live && d > 0 && retomar.current === 0) {
         if (ciclo % 10 === 0) { guardarPosicao(lista.id, faixa.url, Math.floor(p), Math.floor(d)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(p), Math.floor(d)); }
         let cred = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
         // créditos marcados na base: o card do próximo episódio aparece quando eles começam
@@ -364,7 +375,7 @@ export default function Player() {
   }
   function aplicarLegenda(f: NonNullable<typeof faixa>, o: OpcaoLegenda, cues: Cue[], esc: number) {
     player.subtitleTrack = null;
-    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0); setEscala(esc); pontoSinc.current = null;
+    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0); setEscala(esc); pontoSinc.current = null; pontos.current = [];
     gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0, escala: esc });
   }
   async function usarLegenda(o: OpcaoLegenda) {
@@ -418,8 +429,8 @@ export default function Player() {
     const n = d === null ? 0 : Math.round((atraso + d) * 10) / 10;
     const e = d === null ? 1 : escala;
     setAtraso(n); setEscala(e);
-    if (d === null) pontoSinc.current = null;
-    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala: e });
+    if (d === null) { pontoSinc.current = null; pontos.current = []; }
+    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala: e, pts: pontos.current });
     pulso.setValue(1); Animated.timing(pulso, { toValue: 0, duration: 450, useNativeDriver: true }).start();
   }
   // sincronizar pela fala: você toca na fala que acabou de ouvir.
@@ -427,18 +438,14 @@ export default function Player() {
   function sincronizarCom(c: number) {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
-    const p0 = pontoSinc.current;
-    // 1 toque: só o atraso, com a velocidade que já está (adivinhar a velocidade pela duração errava e a legenda escorregava)
-    let a = escala, b = v - escala * c;
-    // 2º toque bem adiante (3+ min): mede a velocidade de verdade entre os dois pontos
-    if (p0 && Math.abs(v - p0.v) > 180 && Math.abs(c - p0.c) > 60) {
-      const na = (v - p0.v) / (c - p0.c);
-      if (na > 0.9 && na < 1.1) { a = razaoMedida(na); b = v - a * c; }
-    }
+    // todos os toques desta legenda entram na conta: com 2+ a 1 min de distância, a velocidade é medida (não adivinhada)
+    const r = ajustePorPontos(legExt.cues, player.duration || 0, [...pontos.current.filter((p) => Math.abs(p[0] - c) > 5), [c, v]]);
+    pontos.current = r.usados;
     pontoSinc.current = { c, v };
-    setEscala(a); setAtraso(Math.round(b * 100) / 100);
-    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: Math.round(b * 100) / 100, escala: a });
-    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}×${p0 ? ' (2º ponto)' : ''}`);
+    const a = r.escala, b = Math.round(r.atraso * 100) / 100;
+    setEscala(a); setAtraso(b);
+    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala: a, pts: pontos.current });
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}× (${r.medido ? `medida com ${r.usados.length} pontos` : 'estimada pela duração'})`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
     setPainel(''); setDicaSinc(false); avisar(a !== escala ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
   }
   // fala que a legenda acha que é agora: a lista de sincronia abre nela
