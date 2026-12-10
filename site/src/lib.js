@@ -39,6 +39,7 @@ const SCHEMA = [
   // terminal de logs: erros, avisos e eventos dos apps (celular, PC, TV) e do próprio site. Guarda 7 dias.
   `CREATE TABLE IF NOT EXISTS term_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, mac TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'site', nivel TEXT NOT NULL DEFAULT 'info', cat TEXT NOT NULL DEFAULT '', msg TEXT NOT NULL, ctx TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS idx_term_at ON term_log(at)`,
+  `CREATE TABLE IF NOT EXISTS marcas (k TEXT PRIMARY KEY, j TEXT NOT NULL, at INTEGER NOT NULL, ttl INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS admin_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, ok INTEGER NOT NULL, ip TEXT NOT NULL, country TEXT NOT NULL DEFAULT '', ua TEXT NOT NULL DEFAULT '')`,
 ];
 export const BACKUP_KEEP = 10;

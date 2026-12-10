@@ -72,17 +72,39 @@ export function encaixe(cues: Cue[], dur: number): { nota: number; escala: numbe
   return { nota: 200 + sobra / 10, escala: 1 }; // legenda curta demais (falta pedaço)
 }
 
-// Sincronia por trecho: legenda de outra versão (HDTV × WEB) tem cortes diferentes do vídeo e a diferença muda em degraus.
-// Cada toque em "Sincronizar pela fala" vale do ponto em que foi feito para a frente, até o próximo toque.
-/** atraso (s) que vale no tempo v do vídeo: o do último toque antes de v (antes do 1º toque, o do 1º) */
-export function atrasoEm(v: number, pts: Ponto[], escala: number, atraso: number): number {
-  if (!pts.length) return atraso;
-  let p = pts[0];
-  for (const x of pts) if (x[1] <= v + 0.01) p = x; else break;
-  return p[1] - escala * p[0];
+// Sincronia por toques: legenda de outra versão tem velocidade um pouco diferente (deriva ~1 s/min, ex.: Grimm 1,3%)
+// e às vezes cortes diferentes (degrau). Entre dois toques a legenda segue a reta que liga os dois; depois do último,
+// segue a velocidade medida pelos toques. Um salto grande em pouco tempo (corte) vira degrau, não reta.
+const RAZ_MIN = 0.95, RAZ_MAX = 1.05;
+const razao = (a: Ponto, b: Ponto) => (b[1] - a[1] > 1 ? (b[0] - a[0]) / (b[1] - a[1]) : 0); // segundos de legenda por segundo de vídeo
+/** velocidade medida até o toque i: reta média (mínimos quadrados) dos toques dos 15 min anteriores — o toque humano
+ *  erra ±2 s, então a média de vários toques mede bem melhor que dois toques; 0 = sem medida (menos de 2 min de toques) */
+function razaoAte(pts: Ponto[], i: number): number {
+  const g = pts.slice(0, i + 1).filter((p) => pts[i][1] - p[1] <= 900);
+  if (g.length < 2 || pts[i][1] - g[0][1] < 120) return 0;
+  const mv = g.reduce((a, p) => a + p[1], 0) / g.length, mc = g.reduce((a, p) => a + p[0], 0) / g.length;
+  let num = 0, den = 0;
+  for (const p of g) { num += (p[1] - mv) * (p[0] - mc); den += (p[1] - mv) ** 2; }
+  const r = den ? num / den : 0;
+  return r >= RAZ_MIN && r <= RAZ_MAX ? r : 0;
 }
 /** tempo da legenda que corresponde ao tempo v do vídeo */
-export const tempoLegenda = (v: number, pts: Ponto[], escala: number, atraso: number) => (v - atrasoEm(v, pts, escala, atraso)) / escala;
+export function tempoLegenda(v: number, pts: Ponto[], escala: number, atraso: number): number {
+  if (!pts.length) return (v - atraso) / escala;
+  let i = -1;
+  for (let k = 0; k < pts.length; k++) if (pts[k][1] <= v + 0.01) i = k; else break;
+  if (i >= 0 && i < pts.length - 1) {
+    const r = razao(pts[i], pts[i + 1]);
+    if (pts[i + 1][1] - pts[i][1] >= 60 && r >= RAZ_MIN && r <= RAZ_MAX) return pts[i][0] + (v - pts[i][1]) * r; // reta entre os toques
+  }
+  const b = Math.max(i, 0);
+  const r = razaoAte(pts, i >= 0 ? i : pts.length - 1) || 1 / escala;
+  return pts[b][0] + (v - pts[b][1]) * r;
+}
+/** atraso (s) que vale no tempo v do vídeo (para mostrar no painel) */
+export const atrasoEm = (v: number, pts: Ponto[], escala: number, atraso: number) => (pts.length ? v - tempoLegenda(v, pts, escala, atraso) : atraso);
+/** velocidade medida pelos toques (1 = igual ao vídeo), para o log */
+export const velocidadeMedida = (pts: Ponto[]) => (pts.length > 1 ? razaoAte(pts, pts.length - 1) : 0);
 /** novo toque (fala c ouvida no tempo v): vale daqui para a frente — apaga toques antigos à frente (e a menos de 20 s antes) */
 export function comToque(pts: Ponto[], c: number, v: number): Ponto[] {
   return [...pts.filter((p) => p[1] < v - 20), [c, v] as Ponto].sort((x, y) => x[1] - y[1]).slice(-40);

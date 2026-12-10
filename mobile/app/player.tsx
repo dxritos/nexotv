@@ -26,7 +26,7 @@ import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/li
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
-import { atrasoEm, baixarLegenda, buscarLegendas, comToque, encaixe, escolhaDe, falaEm, gravarEscolha, tempoLegenda, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
+import { atrasoEm, baixarLegenda, velocidadeMedida, buscarLegendas, comToque, encaixe, escolhaDe, falaEm, gravarEscolha, tempoLegenda, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
@@ -71,6 +71,8 @@ export default function Player() {
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
   const [marcas, setMarcas] = useState<Marcas | null>(null); // abertura/resumo/créditos do episódio (TheIntroDB)
   const trilhasLogadas = useRef('');
+  const prontoUrl = useRef(''); // vídeo que já abriu (readyToPlay) nesta faixa
+  const trocouEm = useRef(0);
   const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -123,6 +125,7 @@ export default function Player() {
   });
   const live = faixa?.tipo === 'live';
   const carregar = (f: Faixa) => {
+    prontoUrl.current = ''; trocouEm.current = Date.now();
     hls.soltar();
     if (usaHlsJs(f.url) && !arquivoDe(f.url)) {
       player.replace(null);
@@ -149,6 +152,8 @@ export default function Player() {
   };
   // vigia: vídeo que não carrega em 20 s (sem erro nenhum) conta como falha e reconecta
   const vigia = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ao fechar a tela o player é liberado: timers pendentes (status, trilhas, vigia, reconexão) não podem mais mexer nele
+  useEffect(() => () => { saindo.current = true; if (vigia.current) clearTimeout(vigia.current); }, []);
   const vigiar = (f: Faixa) => {
     if (vigia.current) clearTimeout(vigia.current);
     vigia.current = setTimeout(() => {
@@ -260,6 +265,7 @@ export default function Player() {
   useEffect(() => {
     const st = player.addListener('statusChange', ({ status: s, error }) => {
       if (s === 'readyToPlay') {
+        if (faixa) prontoUrl.current = faixa.url;
         const reconectou = tentativas.current > 0 && tentativas.current <= TENTATIVAS;
         if (reconectou) logInfo('player', `Voltou a tocar depois de ${tentativas.current} tentativa(s)`);
         setCarregando(false); setMsg(''); tentativas.current = 0;
@@ -274,8 +280,12 @@ export default function Player() {
         if (!live && faixa && trilhasLogadas.current !== faixa.url) {
           trilhasLogadas.current = faixa.url;
           setTimeout(() => {
-            const leg = (player.availableSubtitleTracks || []).map((t: any) => t.language || t.label || '?');
-            const aud = (player.availableAudioTracks || []).map((t: any) => t.language || t.label || '?');
+            if (saindo.current || atual()?.url !== faixa.url) return; // player já liberado (saiu/trocou): mexer nele derrubava o app
+            let leg: string[] = [], aud: string[] = [];
+            try {
+              leg = (player.availableSubtitleTracks || []).map((t: any) => t.language || t.label || '?');
+              aud = (player.availableAudioTracks || []).map((t: any) => t.language || t.label || '?');
+            } catch { return; }
             logInfo('trilhas', `Legendas embutidas: ${leg.length ? leg.join(', ') : 'nenhuma'} · áudios: ${aud.length ? aud.join(', ') : 'nenhum'}`, { fonte: semSenha(faixa.url) });
           }, 3000);
         }
@@ -316,7 +326,9 @@ export default function Player() {
     const ta = player.addListener('availableAudioTracksChange', () => escolherTrilhas());
     const tl = player.addListener('availableSubtitleTracksChange', () => escolherTrilhas());
     const fim = player.addListener('playToEnd', () => {
-      if (!lista || !faixa) return;
+      if (!lista || !faixa || saindo.current || prontoUrl.current !== faixa.url) return;
+      // trocar de episódio (Assistir agora) soltava o vídeo anterior e disparava "fim" → abria o seguinte também e pulava um
+      if (Date.now() - trocouEm.current < 8000) { logAviso('proximo', 'Fim ignorado logo após trocar de episódio'); return; }
       terminou(faixa);
       guardarPosicao(lista.id, faixa.url, 0, 0); salvarPosicaoG(chaveFaixa(faixa), 0, 0);
       if (faixa.tipo === 'episode' && proxima() && autoProx) { logInfo('proximo', `Fim do episódio: abriu o próximo sozinho (${proxima()?.sub || ''})`); setFaixa(avancar(1)); } else sair();
@@ -518,7 +530,8 @@ export default function Player() {
     const b = Math.round((v - escala * c) * 100) / 100;
     setAtraso(b);
     gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala, pts: pontos.current });
-    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s a partir de ${tempo(v)} (${pontos.current.length} trecho(s) sincronizado(s))`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
+    const vm = velocidadeMedida(pontos.current);
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s em ${tempo(v)} · ${pontos.current.length} toque(s) · ${vm ? `deriva medida ${((1 / vm - 1) * 100).toFixed(2)}%` : 'deriva ainda não medida'}`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
     setPainel(''); setDicaSinc(false); avisar('Sincronizado a partir daqui');
   }
 
