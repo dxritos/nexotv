@@ -49,6 +49,8 @@ export default function Player() {
   const [faixa, setFaixa] = useState<Faixa | undefined>(atual());
   const [ui, setUi] = useState(true);
   const [carregando, setCarregando] = useState(true);
+  const carregandoRef = useRef(true);
+  carregandoRef.current = carregando;
   const [msg, setMsg] = useState('');
   const [tocando, setTocando] = useState(true);
   const [pos, setPos] = useState(0);
@@ -130,10 +132,41 @@ export default function Player() {
         setCarregando(false); setMsg(`Não foi possível reproduzir. ${d}`);
         if (pc) setDicaMpv('erro');
       });
+      vigiar(f);
       return;
     }
-    player.replace(fonte(f)); player.play();
+    // solta o vídeo anterior antes de pedir o próximo: o servidor da lista (1 conexão) segurava o novo
+    // enquanto a conexão do episódio anterior continuava aberta, e o player ficava carregando sem erro
+    try { player.pause(); player.replace(null); } catch { /* ok */ }
+    const v: any = videoDaTela();
+    if (v) { try { v.removeAttribute('src'); v.load(); } catch { /* ok */ } }
+    setTimeout(() => {
+      if (saindo.current || atual()?.url !== f.url) return;
+      player.replace(fonte(f)); player.play();
+    }, 500);
+    vigiar(f);
   };
+  // vigia: vídeo que não carrega em 20 s (sem erro nenhum) conta como falha e reconecta
+  const vigia = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vigiar = (f: Faixa) => {
+    if (vigia.current) clearTimeout(vigia.current);
+    vigia.current = setTimeout(() => {
+      if (saindo.current || atual()?.url !== f.url || !carregandoRef.current) return;
+      const nome = [f.titulo, f.sub].filter(Boolean).join(' · ');
+      if (tentativas.current < TENTATIVAS) {
+        tentativas.current += 1;
+        logAviso('player', `Não carregou em 20 s, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${nome}`, { fonte: semSenha(f.url) });
+        if (f.tipo !== 'live' && ultimaBoa.current > 5) retomar.current = Math.max(retomar.current, ultimaBoa.current - 2);
+        setMsg(`Demorando para carregar. Tentando de novo (${tentativas.current} de ${TENTATIVAS})…`);
+        carregar(f);
+      } else {
+        logErro('player', `Não carregou depois de ${TENTATIVAS} tentativas: ${nome}`, { fonte: semSenha(f.url) });
+        setCarregando(false); setMsg('O servidor da lista não está entregando este vídeo agora. Tente de novo em instantes.');
+        if (pc) setDicaMpv('erro');
+      }
+    }, 20000);
+  };
+  useEffect(() => () => { if (vigia.current) clearTimeout(vigia.current); }, []);
   const meuId = useRef(0);
   // limite de telas da conta atingido: para o vídeo e explica (sem ficar reconectando)
   const negarTela = (m: string) => {
@@ -342,7 +375,8 @@ export default function Player() {
   // abertura/resumo/créditos: pergunta ao site uma vez por episódio, quando a duração já é conhecida
   const durOk = dur > 0;
   useEffect(() => {
-    if (!faixa || faixa.tipo !== 'episode' || !durOk) return;
+    // a duração tem de ser a do episódio novo (logo após trocar, o estado ainda tinha a do anterior e ia "dur 0")
+    if (!faixa || faixa.tipo !== 'episode' || !durOk || !(player.duration > 0)) return;
     let vivo = true, t: ReturnType<typeof setTimeout> | undefined;
     // falha de rede: tenta de novo em 10 s e 30 s (antes ficava o episódio inteiro sem o botão de pular)
     const tentar = (n: number) => marcasDo(faixa, player.duration || 0).then((m) => {
