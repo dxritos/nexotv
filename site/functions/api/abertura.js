@@ -6,7 +6,7 @@ import { cleanTitle, tmdbId } from './meta.js';
 
 const API = 'https://api.theintrodb.org/v4/media';
 // sem a abertura marcada: guarda pouco (a comunidade marca depois e o botão passa a aparecer no mesmo dia)
-const TTL_OK = 7 * 86400, TTL_PARCIAL = 6 * 3600, TTL_VAZIO = 6 * 3600;
+const TTL_COMPLETO = 90 * 86400, TTL_OK = 7 * 86400, TTL_PARCIAL = 6 * 3600, TTL_VAZIO = 6 * 3600; // completo = abertura e créditos (quase nunca muda)
 
 const chave = (k) => new Request('https://cache.nexotv/abertura/' + encodeURIComponent(k));
 async function doCache(k) { try { const r = await caches.default.match(chave(k)); return r ? r.json() : null; } catch { return null; } }
@@ -85,6 +85,6 @@ export async function onRequestGet({ request, env, ctx }) {
   const tem = out.intro || out.recap || out.credits;
   const f = (t) => (t ? `${t[0]}–${t[1]} s` : '—');
   await log(tem ? 'info' : 'aviso', tem ? `marcações: abertura ${f(out.intro)} · resumo ${f(out.recap)} · créditos ${f(out.credits)}` : 'episódio sem marcação no TheIntroDB', { tmdb: id, dur });
-  guardar(ctx, k, out, out.intro ? TTL_OK : tem ? TTL_PARCIAL : TTL_VAZIO, env);
+  guardar(ctx, k, out, out.intro && out.credits ? TTL_COMPLETO : out.intro ? TTL_OK : tem ? TTL_PARCIAL : TTL_VAZIO, env);
   return json(out);
 }
