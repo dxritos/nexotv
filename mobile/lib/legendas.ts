@@ -83,7 +83,7 @@ export function atrasoEm(v: number, pts: Ponto[], escala: number, atraso: number
 }
 /** tempo da legenda que corresponde ao tempo v do vídeo */
 export const tempoLegenda = (v: number, pts: Ponto[], escala: number, atraso: number) => (v - atrasoEm(v, pts, escala, atraso)) / escala;
-/** novo toque (fala c ouvida no tempo v): substitui toques a menos de 20 s dele e mantém a lista em ordem */
+/** novo toque (fala c ouvida no tempo v): vale daqui para a frente — apaga toques antigos à frente (e a menos de 20 s antes) */
 export function comToque(pts: Ponto[], c: number, v: number): Ponto[] {
-  return [...pts.filter((p) => Math.abs(p[1] - v) >= 20), [c, v] as Ponto].sort((x, y) => x[1] - y[1]).slice(-40);
+  return [...pts.filter((p) => p[1] < v - 20), [c, v] as Ponto].sort((x, y) => x[1] - y[1]).slice(-40);
 }

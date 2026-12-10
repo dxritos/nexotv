@@ -346,11 +346,12 @@ export default function Player() {
       // retomada pendente (abrindo ou reconectando): a posição ainda é 0 e não pode apagar o "onde parou"
       if (!live && d > 0 && retomar.current === 0) {
         if (ciclo % 10 === 0) { guardarPosicao(lista.id, faixa.url, Math.floor(p), Math.floor(d)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(p), Math.floor(d)); }
-        let cred = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
-        // créditos marcados na base: o card do próximo episódio aparece quando eles começam
+        const visto = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
+        // card do próximo: sem marcas, só nos últimos ~40 s; com créditos marcados na base, quando eles começam
+        let cred = 40;
         const mc = marcasRef.current?.credits;
         if (mc && mc[0] > d * 0.7 && mc[0] < d) cred = Math.max(20, d - mc[0]);
-        if (d - p <= cred) terminou(faixa);
+        if (d - p <= Math.max(visto, cred)) terminou(faixa);
         if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => {
           if (c === '') logInfo('proximo', `Card do próximo episódio a ${Math.round(d - p)} s do fim (créditos ${mc ? 'marcados na TheIntroDB' : 'estimados'})`);
           return c === '' ? 'mostrar' : c;
@@ -966,7 +967,7 @@ export default function Player() {
 
       {painel === 'legendas' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]} onPress={() => {}}>
+          <View style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]} onStartShouldSetResponder={() => true}>
             <View style={s.lgTopo}>
               <Text style={s.painelTit}>Legendas</Text>
               <Pressable onPress={() => setPainel('')} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={18} color="#FFF" /></Pressable>
@@ -1014,13 +1015,13 @@ export default function Player() {
                       ))}
                       <Animated.View style={[s.lgValor, { transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }]}>
                         <Text style={[s.sincVal, atraso !== 0 && { color: COR.roxoClaro }]} testID="sinc-valor">{atraso === 0 ? '0,0 s' : `${atraso > 0 ? '+' : '−'}${Math.abs(atraso).toFixed(1).replace('.', ',')} s`}</Text>
-                        <Text style={s.sincSub}>{atraso === 0 ? 'original' : atraso > 0 ? 'atrasada' : 'adiantada'}</Text>
+                        <Text style={s.sincSub}>{atraso === 0 ? 'sem ajuste' : 'ajuste da legenda'}</Text>
                       </Animated.View>
                       {[0.1, 0.5].map((d) => (
                         <Pressable key={d} style={({ pressed }) => [s.lgPassoBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(d)} testID={`sinc+${d}`}><Text style={s.lgPassoTxt}>{d === 0.1 ? '+0,1' : '+0,5'}</Text></Pressable>
                       ))}
                     </View>
-                    <Text style={s.lgDica}>Legenda antes da fala: <Text style={{ color: '#FFF' }}>+</Text>   ·   depois da fala: <Text style={{ color: '#FFF' }}>−</Text></Text>
+                    <Text style={s.lgDica}>Aparece cedo demais? <Text style={{ color: '#FFF' }}>+</Text>   ·   tarde demais? <Text style={{ color: '#FFF' }}>−</Text></Text>
                     <View style={s.lgAcoes}>
                       <Pressable style={[s.buscarBtn, { flex: 1, marginTop: 0 }]} onPress={() => setPainel('sinc')} testID="abrir-sinc">
                         <Ionicons name="pulse" size={15} color="#FFF" />
@@ -1075,18 +1076,18 @@ export default function Player() {
                 </Pressable>
               )}
             </ScrollView>
-          </Pressable>
+          </View>
         </Pressable>
       ) : null}
 
       {painel === 'vel' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 260 }]} onPress={() => {}}>
+          <View style={[s.painel, { right: 0, width: 260 }]} onStartShouldSetResponder={() => true}>
             <Text style={s.painelTit}>Velocidade</Text>
             <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: 30 }}>
               {VELS.map((n) => <Opcao key={n} txt={n === 1 ? 'Normal' : `${String(n).replace('.', ',')}×`} on={vel === n} onPress={() => escolherVel(n)} />)}
             </ScrollView>
-          </Pressable>
+          </View>
         </Pressable>
       ) : null}
       {painel === 'sinc' && legExt ? (
@@ -1095,7 +1096,7 @@ export default function Player() {
 
       {painel === 'lista' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]} onPress={() => {}}>
+          <View style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]} onStartShouldSetResponder={() => true}>
             <Text style={s.painelRot}>{live ? `${(faixa?.sub || 'CANAIS').toUpperCase()} · ${todas().length}` : `TEMPORADA ${faixa?.temporada} · ${todas().length} EPISÓDIOS`}</Text>
             <FlatList
               data={todas()}
@@ -1133,7 +1134,7 @@ export default function Player() {
                 );
               }}
             />
-          </Pressable>
+          </View>
         </Pressable>
       ) : null}
     </View>
@@ -1204,7 +1205,7 @@ function JanelaSinc({ player, cues, pts, atraso, escala, largura, linhas: n, onE
           );
         }}
       />
-      {n > 3 ? <Text style={s.jsDica}>Legenda muito atrasada? Role para cima. Vale daqui para a frente; se sair do tempo mais adiante, sincronize ali.</Text> : null}
+      {n > 3 ? <Text style={s.jsDica}>Não achou a fala? Role a lista. O ajuste vale daqui para a frente.</Text> : null}
     </View>
   );
 }
