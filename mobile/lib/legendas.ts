@@ -6,7 +6,7 @@ import { SITE } from './site';
 
 export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean };
 export type Cue = [number, number, string];
-export type Escolha = { id: string; nome: string; atraso: number; escala?: number; v?: number; pts?: Ponto[] };
+export type Escolha = { id: string; nome: string; atraso: number; escala?: number; v?: number; pts?: Ponto[]; off?: boolean }; // off: desligada, mas a sincronia fica guardada
 /** ponto de sincronia: fala c (tempo da legenda) ouvida no tempo v do vídeo */
 export type Ponto = [number, number];
 

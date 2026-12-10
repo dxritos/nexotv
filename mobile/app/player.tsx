@@ -26,7 +26,7 @@ import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/li
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
-import { ajustePorPontos, baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { ajustePorPontos, baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
@@ -62,6 +62,7 @@ export default function Player() {
   const [atraso, setAtraso] = useState(0); // tempo do vídeo = escala × tempo da legenda + atraso
   const [escala, setEscala] = useState(1);
   const pontoSinc = useRef<{ c: number; v: number } | null>(null);
+  const [guardada, setGuardada] = useState<Escolha | null>(null); // legenda desligada: a sincronia fica guardada para religar
   const pontos = useRef<[number, number][]>([]); // toques de sincronia desta legenda (guardados com a escolha)
   const [fala, setFala] = useState('');
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
@@ -203,11 +204,12 @@ export default function Player() {
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
     })();
     setMarcas(null);
-    setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; pontos.current = []; setBusca({ st: '', itens: [] });
+    setLegExt(null); setGuardada(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; pontos.current = []; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
       escolhaDe(f.url).then(async (e) => {
         if (!e) return;
+        if (e.off) { if (atual()?.url === f.url) setGuardada(e); return; } // desligada: não liga sozinha, mas lembra a sincronia
         // escolhas antigas (sem v: 2) vinham com velocidade errada da regra anterior: volta para 1
         try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); pontos.current = e.pts || []; player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
@@ -375,8 +377,13 @@ export default function Player() {
   }
   function aplicarLegenda(f: NonNullable<typeof faixa>, o: OpcaoLegenda, cues: Cue[], esc: number) {
     player.subtitleTrack = null;
-    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0); setEscala(esc); pontoSinc.current = null; pontos.current = [];
-    gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0, escala: esc });
+    // a mesma versão que estava sincronizada e foi desligada: volta com a sincronia (desligar/ligar não zera nem conta toque)
+    const g = guardada && guardada.id === o.id ? guardada : null;
+    const at = g ? g.atraso || 0 : 0, e = g ? g.escala || 1 : esc;
+    pontos.current = g?.pts || []; pontoSinc.current = null; setGuardada(null);
+    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(at); setEscala(e);
+    gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: at, escala: e, pts: pontos.current });
+    if (g) logInfo('legenda', `Religou a legenda com a sincronia guardada (atraso ${at.toFixed(2)} s, velocidade ${e.toFixed(4)}×)`);
   }
   async function usarLegenda(o: OpcaoLegenda) {
     if (!faixa) return;
@@ -419,9 +426,23 @@ export default function Player() {
     setPainel('');
     avisar(m.nota > 100 ? 'Legenda ativada, mas nenhuma versão encaixou certinho. Se precisar, use Sincronizar pela fala.' : 'Legenda ativada');
   }
+  async function religar() {
+    if (!faixa || !guardada) return;
+    const f = faixa, g = guardada;
+    try {
+      const cues = await baixarLegenda(f, g.id);
+      if (atual()?.url !== f.url || !cues.length) return;
+      aplicarLegenda(f, { id: g.id, nome: g.nome } as OpcaoLegenda, cues, g.escala || 1);
+      setPainel(''); avisar('Legenda ligada');
+    } catch (e: any) { avisar(e?.message || 'Não deu para baixar a legenda'); }
+  }
   function legendaEmbutida(t: any | null) {
     player.subtitleTrack = t;
-    if (legExt && faixa) { setLegExt(null); gravarEscolha(faixa.url, null); }
+    if (legExt && faixa) {
+      // desligou: guarda a sincronia (atraso, velocidade e toques) para religar igual
+      const e: Escolha = { id: legExt.id, nome: legExt.nome, atraso, escala, pts: pontos.current, off: true };
+      setLegExt(null); setGuardada(e); gravarEscolha(faixa.url, e);
+    }
     setTick((x) => x + 1);
   }
   const pulso = useRef(new Animated.Value(0)).current;
@@ -923,6 +944,15 @@ export default function Player() {
               {!((player.availableSubtitleTracks || []) as any[]).length ? <Text style={s.painelVazio}>Este vídeo não traz legendas próprias.</Text> : null}
 
               <Text style={s.painelRot}>DA INTERNET · PORTUGUÊS</Text>
+              {!legExt && guardada ? (
+                <>
+                  <Pressable style={s.buscarBtn} onPress={religar} testID="religar-legenda">
+                    <Ionicons name="refresh" size={15} color="#FFF" />
+                    <Text style={s.buscarTxt}>Ligar de novo (sincronizada)</Text>
+                  </Pressable>
+                  <Text style={s.painelVazio} numberOfLines={1}>{guardada.nome}{guardada.atraso ? ` · ${guardada.atraso > 0 ? '+' : '−'}${Math.abs(guardada.atraso).toFixed(1).replace('.', ',')} s` : ''}</Text>
+                </>
+              ) : null}
               {legExt ? (
                 <>
                   {busca.st !== 'ok' ? <Opcao txt={legExt.nome} on onPress={() => {}} /> : null}
