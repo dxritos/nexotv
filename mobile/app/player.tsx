@@ -70,6 +70,7 @@ export default function Player() {
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
   const [marcas, setMarcas] = useState<Marcas | null>(null); // abertura/resumo/créditos do episódio (TheIntroDB)
+  const trilhasLogadas = useRef('');
   const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -269,6 +270,15 @@ export default function Player() {
         }
         if (!live && prefs.current?.velocidade) player.playbackRate = prefs.current.velocidade;
         escolherTrilhas();
+        // diagnóstico: o arquivo da lista traz legenda embutida? (só uma vez por vídeo)
+        if (!live && faixa && trilhasLogadas.current !== faixa.url) {
+          trilhasLogadas.current = faixa.url;
+          setTimeout(() => {
+            const leg = (player.availableSubtitleTracks || []).map((t: any) => t.language || t.label || '?');
+            const aud = (player.availableAudioTracks || []).map((t: any) => t.language || t.label || '?');
+            logInfo('trilhas', `Legendas embutidas: ${leg.length ? leg.join(', ') : 'nenhuma'} · áudios: ${aud.length ? aud.join(', ') : 'nenhum'}`, { fonte: semSenha(faixa.url) });
+          }, 3000);
+        }
       } else if (s === 'loading') setCarregando(true);
       else if (s === 'error') {
         if (saindo.current) return;
