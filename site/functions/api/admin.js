@@ -606,6 +606,18 @@ export async function onRequestPost({ request, env }) {
     return json({ ok: true });
   }
 
+  // remoção em massa (caixas de seleção na lista de aparelhos)
+  if (body.action === 'devicedelmany') {
+    const macs = [...new Set((Array.isArray(body.macs) ? body.macs : []).map(normalizeMac).filter(Boolean))].slice(0, 200);
+    if (!macs.length) return fail('Nenhum aparelho selecionado.');
+    const tabs = ['playlists', 'backups', 'restores', 'device_meta', 'device_flags', 'sessions', 'diag', 'term_log', 'device_status', 'watch_log', 'device_cat_block', 'devices'];
+    for (let i = 0; i < macs.length; i += 8) {
+      const g = macs.slice(i, i + 8);
+      await d.batch(g.flatMap((mac) => tabs.map((t) => d.prepare(`DELETE FROM ${t} WHERE mac = ?`).bind(mac))));
+    }
+    await logEvent(env, request, 'aparelho', `Removeu ${macs.length} aparelho(s) de uma vez (listas e backups apagados)`, '');
+    return json({ ok: true, removed: macs.length });
+  }
   if (body.action === 'cancelrestore') {
     const mac = normalizeMac(body.mac);
     await d.prepare('DELETE FROM restores WHERE mac = ?').bind(mac).run();

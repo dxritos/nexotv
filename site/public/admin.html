@@ -77,7 +77,11 @@
         <div class="toolbar">
           <input id="dev-q" class="inp" type="search" placeholder="Buscar por nome, MAC ou modelo">
           <div class="seg" id="dev-f"><button type="button" data-f="" class="on">Todos</button><button type="button" data-f="on">Online</button><button type="button" data-f="tv">TVs</button><button type="button" data-f="celular">Celulares e PCs</button></div>
+          <button class="btn btn-ghost btn-sm" id="dev-sel-vazios" type="button" title="Marca os aparelhos offline sem nenhuma lista">Selecionar offline sem lista</button>
         </div>
+        <div class="dev-massa" id="dev-massa" hidden><span id="dev-sel-n"></span>
+          <button class="btn btn-ghost btn-sm" id="dev-sel-limpar" type="button">Desmarcar</button>
+          <button class="btn btn-sm btn-danger" id="dev-sel-del" type="button">Remover selecionados</button></div>
         <div id="dev-list" class="tbl-wrap"></div>
       </section>
 

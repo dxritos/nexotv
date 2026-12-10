@@ -148,9 +148,11 @@ function desenharAparelhos() {
     if (devFiltro === 'celular' && d.kind !== 'celular' && d.kind !== 'pc') return false;
     return !q || [nameOf(d), d.mac, d.model].join(' ').toLowerCase().includes(q);
   });
-  $('#dev-list').innerHTML = tabela('tbl-dev', ['Aparelho', 'Status', 'Agora', '#Listas', 'Backup', 'Alertas'], lista.map((d) => {
+  const todosMarc = lista.length > 0 && lista.every((d) => devSel.has(d.mac));
+  $('#dev-list').innerHTML = tabela('tbl-dev', ['☐', 'Aparelho', 'Status', 'Agora', '#Listas', 'Backup', 'Alertas'], lista.map((d) => {
     const alertas = [d.pending ? '<span class="badge info">restauração pendente</span>' : '', d.errors24 ? `<span class="badge bad">${d.errors24} erro(s) 24 h</span>` : '', d.adult_block ? '<span class="badge roxo">adulto bloqueado</span>' : ''].join('');
-    return `<tr class="click" data-mac="${esc(d.mac)}">
+    return `<tr class="click${devSel.has(d.mac) ? ' sel' : ''}" data-mac="${esc(d.mac)}">
+      <td class="ck"><input type="checkbox" class="dev-ck" aria-label="Selecionar ${esc(nameOf(d))}" ${devSel.has(d.mac) ? 'checked' : ''}></td>
       <td class="main"><div class="cel-dev"><span class="ic-dev">${icon(d.kind)}</span><span>${esc(nameOf(d))}<span class="sub mono">${esc(d.mac)}${d.model ? ' · ' + esc(d.model) : ''}</span></span></div></td>
       <td data-l="Status">${onlineBadge(d)}${isOnline(d) ? '' : `<span class="sub">visto ${ago(d.status_at || d.last_seen)}</span>`}</td>
       <td data-l="Agora" class="wrap full ${nowLine(d) ? '' : 'vazio'}">${nowLine(d, '<span class="muted">—</span>')}</td>
@@ -158,8 +160,41 @@ function desenharAparelhos() {
       <td data-l="Backup">${d.last_backup ? ago(d.last_backup) : '<span class="badge warn">nenhum</span>'}</td>
       <td data-l="Alertas" class="full ${alertas ? '' : 'vazio'}"><div class="chips">${alertas || '<span class="muted">—</span>'}</div></td></tr>`;
   }), devices.length ? 'Nenhum aparelho com esse filtro.' : 'Nenhum aparelho ainda. Abra o NexoTV na TV ou no celular para ele aparecer aqui.');
+  const th = $('#dev-list thead th');
+  if (th) { th.className = 'ck'; th.innerHTML = `<input type="checkbox" id="dev-ck-todos" aria-label="Selecionar todos os da lista" ${todosMarc ? 'checked' : ''}>`; }
+  devVisiveis = lista;
+  atualizarMassa();
 }
-$('#dev-list').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-mac]'); if (tr) openDev(devByMac(tr.dataset.mac)); });
+// ---------- seleção em massa ----------
+const devSel = new Set();
+let devVisiveis = [];
+function atualizarMassa() {
+  for (const m of [...devSel]) if (!devByMac(m)) devSel.delete(m); // aparelho já removido
+  $('#dev-massa').hidden = !devSel.size;
+  $('#dev-sel-n').textContent = `${devSel.size} selecionado(s)`;
+}
+$('#dev-list').addEventListener('change', (e) => {
+  if (e.target.id === 'dev-ck-todos') { devVisiveis.forEach((d) => (e.target.checked ? devSel.add(d.mac) : devSel.delete(d.mac))); desenharAparelhos(); return; }
+  const tr = e.target.closest('tr[data-mac]');
+  if (!tr || !e.target.classList.contains('dev-ck')) return;
+  if (e.target.checked) devSel.add(tr.dataset.mac); else devSel.delete(tr.dataset.mac);
+  tr.classList.toggle('sel', e.target.checked);
+  const t = $('#dev-ck-todos'); if (t) t.checked = devVisiveis.length > 0 && devVisiveis.every((d) => devSel.has(d.mac));
+  atualizarMassa();
+});
+$('#dev-sel-limpar').addEventListener('click', () => { devSel.clear(); desenharAparelhos(); });
+$('#dev-sel-vazios').addEventListener('click', () => { devices.filter((d) => !isOnline(d) && !d.lists).forEach((d) => devSel.add(d.mac)); desenharAparelhos(); });
+$('#dev-sel-del').addEventListener('click', async () => {
+  const macs = [...devSel];
+  if (!macs.length) return;
+  const nomes = macs.slice(0, 5).map((m) => nameOf(devByMac(m) || { mac: m, kind: 'tv' })).join(', ') + (macs.length > 5 ? ` e mais ${macs.length - 5}` : '');
+  if (!confirm(`Remover ${macs.length} aparelho(s) com todas as listas e backups?\n\n${nomes}\n\nNão dá para desfazer.`)) return;
+  const b = $('#dev-sel-del'); b.disabled = true;
+  try { const r = await api('POST', null, { action: 'devicedelmany', macs }); devSel.clear(); aviso(`${r.removed} aparelho(s) removido(s).`, 'ok'); await carregarAparelhos(); carregado.listas = 0; }
+  catch (err) { aviso(err.message, 'err'); }
+  finally { b.disabled = false; }
+});
+$('#dev-list').addEventListener('click', (e) => { if (e.target.closest('.ck')) return; const tr = e.target.closest('tr[data-mac]'); if (tr) openDev(devByMac(tr.dataset.mac)); });
 $('#dev-q').addEventListener('input', (e) => { devBusca = e.target.value; desenharAparelhos(); });
 seg($('#dev-f'), (f) => { devFiltro = f; desenharAparelhos(); });
 // atualiza sozinho enquanto a página estiver aberta

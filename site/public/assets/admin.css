@@ -473,3 +473,11 @@ button.rk { cursor: pointer; } button.rk:hover { background: rgba(255, 255, 255,
   .term-l { grid-template-columns: auto auto minmax(0, 1fr); }
   .term-l .or, .term-l .ap { display: none; }
 }
+
+/* seleção em massa de aparelhos */
+.tbl-dev td.ck, .tbl-dev th.ck { width: 36px; padding-right: 0; }
+.tbl-dev td.ck { cursor: default; }
+.tbl-dev input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.tbl-dev tr.sel td { background: var(--accent-soft); }
+.dev-massa { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 8px 10px 8px 14px; border: 1px solid var(--accent); border-radius: 12px; background: #141416; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.dev-massa span { flex: 1; font-weight: 600; }
