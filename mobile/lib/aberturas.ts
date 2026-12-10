@@ -34,7 +34,8 @@ export async function marcasDo(f: Faixa, dur: number): Promise<Marcas | null> {
 export function pularAgora(m: Marcas | null, pos: number): { tipo: 'abertura' | 'resumo'; ate: number } | null {
   if (!m) return null;
   for (const [tipo, t] of [['resumo', m.recap], ['abertura', m.intro]] as const) {
-    if (t && pos >= t[0] && pos < t[1] - 2) return { tipo, ate: t[1] };
+    // aparece 2 s antes (a posição na tela anda de 1 em 1 s e as marcações da comunidade costumam vir atrasadas)
+    if (t && pos >= t[0] - 2 && pos < t[1] - 2) return { tipo, ate: t[1] };
   }
   return null;
 }

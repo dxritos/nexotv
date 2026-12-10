@@ -34,7 +34,7 @@ export async function onRequestGet({ request, env, ctx }) {
   if (title.length < 2) return fail('Título inválido.');
   const d0 = Number(q.get('dur'));
   const dur = Number.isFinite(d0) && d0 > 0 ? d0 : 0; // vídeo sem duração conhecida (Infinity) não vai para a TheIntroDB
-  const k = `a2|${title.toLowerCase()}|${year}|${s}|${e}|${Math.round(dur / 60)}`;
+  const k = `a3|${title.toLowerCase()}|${year}|${s}|${e}|${Math.round(dur / 60)}`;
   const c = await doCache(k);
   if (c) return json(c);
 
@@ -59,6 +59,9 @@ export async function onRequestGet({ request, env, ctx }) {
     if (r.ok) {
       const j = await r.json();
       out = { intro: trecho(j.intro, dur), recap: trecho(j.recap, dur), credits: trecho(j.credits, dur) };
+      // marcação da comunidade grande demais (ex.: Grimm T4 E6 com "abertura" de 176 s) pula cena do episódio: melhor sem botão
+      if (out.intro && out.intro[1] - out.intro[0] > 120) { await log('aviso', `abertura marcada com ${Math.round(out.intro[1] - out.intro[0])} s (${out.intro[0]}–${out.intro[1]} s): parece errada, botão desligado`, { tmdb: id, dur }); out.intro = null; }
+      if (out.recap && out.recap[1] - out.recap[0] > 240) { await log('aviso', `resumo marcado com ${Math.round(out.recap[1] - out.recap[0])} s: parece errado, botão desligado`, { tmdb: id, dur }); out.recap = null; }
     } else if (r.status !== 404) {
       await log('erro', `TheIntroDB respondeu ${r.status} — não guardado, tenta de novo depois`, { tmdb: id, dur });
       return json(out); // limite/erro da base: não guarda, tenta de novo depois

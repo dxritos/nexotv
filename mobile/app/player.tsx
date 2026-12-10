@@ -503,14 +503,6 @@ export default function Player() {
     logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}× (${r.medido ? `medida com ${r.usados.length} toques` : `mantida; ${r.usados.length} toque(s), a velocidade é medida com toques a 5+ min de distância`})`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
     setPainel(''); setDicaSinc(false); avisar(a !== escala ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
   }
-  // fala que a legenda acha que é agora: a lista de sincronia abre nela
-  const idxAgora = () => {
-    if (!legExt) return 0;
-    const t = ((player.currentTime || 0) - atraso) / escala;
-    let i = legExt.cues.findIndex((x) => x[0] >= t);
-    if (i < 0) i = legExt.cues.length - 1;
-    return Math.max(0, i - 4);
-  };
 
   function sair() {
     if (lista && faixa && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
@@ -860,7 +852,7 @@ export default function Player() {
       {msg ? <View style={[s.centro, { justifyContent: 'flex-start', paddingTop: 72 }]} pointerEvents="none"><Text style={s.msg}>{msg}</Text></View> : null}
       {aviso ? <View style={s.centro} pointerEvents="none"><Text style={s.aviso}>{aviso}</Text></View> : null}
 
-      {ui && !pip && !travado && !noMpv ? (
+      {ui && !pip && !travado && !noMpv && painel !== 'sinc' ? (
         <>
           <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.7)', 'transparent']} style={[s.grad, { top: 0 }]} />
           <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.85)']} style={[s.grad, { bottom: 0, height: 150 }]} />
@@ -967,81 +959,97 @@ export default function Player() {
 
       {painel === 'legendas' ? (
         <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 330 }]} onPress={() => {}}>
-            <Text style={s.painelTit}>Legendas</Text>
-            <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
-              <Text style={s.painelRot}>NO VÍDEO</Text>
+          <Pressable style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]} onPress={() => {}}>
+            <View style={s.lgTopo}>
+              <Text style={s.painelTit}>Legendas</Text>
+              <Pressable onPress={() => setPainel('')} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={18} color="#FFF" /></Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ paddingBottom: 30 }} showsVerticalScrollIndicator={false}>
+              {/* idioma: desligada, as do próprio vídeo e a da internet */}
+              <Text style={s.painelRot}>IDIOMA</Text>
               <Opcao txt="Desligada" on={!legExt && !player.subtitleTrack} onPress={() => legendaEmbutida(null)} />
               {((player.availableSubtitleTracks || []) as any[]).map((t, i) => (
                 <Opcao key={i} txt={t.label || t.language || `Legenda ${i + 1}`} on={!legExt && player.subtitleTrack?.id === t.id && player.subtitleTrack?.label === t.label} onPress={() => legendaEmbutida(t)} />
               ))}
-              {!((player.availableSubtitleTracks || []) as any[]).length ? <Text style={s.painelVazio}>Este vídeo não traz legendas próprias.</Text> : null}
-
-              <Text style={s.painelRot}>DA INTERNET · PORTUGUÊS</Text>
-              {!legExt && guardada ? (
-                <>
-                  <Pressable style={s.buscarBtn} onPress={religar} testID="religar-legenda">
-                    <Ionicons name="refresh" size={15} color="#FFF" />
-                    <Text style={s.buscarTxt}>Ligar de novo (sincronizada)</Text>
-                  </Pressable>
-                  <Text style={s.painelVazio} numberOfLines={1}>{guardada.nome}{guardada.atraso ? ` · ${guardada.atraso > 0 ? '+' : '−'}${Math.abs(guardada.atraso).toFixed(1).replace('.', ',')} s` : ''}</Text>
-                </>
+              {legExt ? (
+                <View style={[s.opcao, s.lgAtiva]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.opcaoTxt, { color: '#FFF', fontFamily: FONTE.textoForte }]}>Português · internet</Text>
+                    <Text style={s.lgVersao} numberOfLines={1}>{legExt.nome}</Text>
+                  </View>
+                  <Ionicons name="checkmark" size={16} color="#FFF" />
+                </View>
+              ) : guardada ? (
+                <Pressable style={[s.opcao, s.lgReligar]} onPress={religar} testID="religar-legenda">
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.opcaoTxt, { color: '#FFF' }]}>Português · internet</Text>
+                    <Text style={s.lgVersao} numberOfLines={1}>Ligar de novo · sincronizada{guardada.atraso ? ` (${guardada.atraso > 0 ? '+' : '−'}${Math.abs(guardada.atraso).toFixed(1).replace('.', ',')} s)` : ''}</Text>
+                  </View>
+                  <Ionicons name="refresh" size={15} color={COR.roxoClaro} />
+                </Pressable>
+              ) : busca.st === '' ? (
+                <Pressable style={s.buscarBtn} onPress={ativarAuto} testID="ativar-legenda">
+                  <Ionicons name="sparkles" size={15} color="#FFF" />
+                  <Text style={s.buscarTxt}>Português da internet</Text>
+                </Pressable>
               ) : null}
+
+              {/* sincronia: prévia ao vivo + ajuste fino + sincronizar pela fala */}
               {legExt ? (
                 <>
-                  {busca.st !== 'ok' ? <Opcao txt={legExt.nome} on onPress={() => {}} /> : null}
-                  <Pressable style={s.buscarBtn} onPress={() => setPainel('sinc')}>
-                    <Ionicons name="pulse" size={15} color="#FFF" />
-                    <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
-                  </Pressable>
-                  <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala no instante em que ela começar. Se escorregar com o tempo, sincronize de novo 5+ min depois: a velocidade é corrigida. Ajuste fino:</Text>
-                  <View style={s.sinc}>
-                    <Pressable style={({ pressed }) => [s.sincBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(-0.5)} testID="sinc-menos"><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
-                    <Animated.View style={{ alignItems: 'center', transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }] }}>
-                      <Text style={[s.sincVal, atraso !== 0 && { color: COR.roxoClaro }]} testID="sinc-valor">{atraso === 0 ? '0,0 s' : `${atraso > 0 ? '+' : '−'}${Math.abs(atraso).toFixed(1).replace('.', ',')} s`}</Text>
-                      <Text style={s.sincSub}>{atraso === 0 ? 'original' : atraso > 0 ? 'legenda atrasada' : 'legenda adiantada'}</Text>
-                    </Animated.View>
-                    <Pressable style={({ pressed }) => [s.sincBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(0.5)} testID="sinc-mais"><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
+                  <Text style={s.painelRot}>SINCRONIA</Text>
+                  <View style={s.lgCard}>
+                    <Text style={s.lgAgoraRot}>AGORA NA LEGENDA</Text>
+                    <Text style={[s.lgAgora, !fala && { color: COR.apagado }]} numberOfLines={2}>{fala ? fala.replace(/\n/g, ' ') : 'sem fala neste momento'}</Text>
+                    <View style={s.lgPasso}>
+                      {[-0.5, -0.1].map((d) => (
+                        <Pressable key={d} style={({ pressed }) => [s.lgPassoBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(d)} testID={`sinc${d}`}><Text style={s.lgPassoTxt}>{d === -0.5 ? '−0,5' : '−0,1'}</Text></Pressable>
+                      ))}
+                      <Animated.View style={[s.lgValor, { transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }]}>
+                        <Text style={[s.sincVal, atraso !== 0 && { color: COR.roxoClaro }]} testID="sinc-valor">{atraso === 0 ? '0,0 s' : `${atraso > 0 ? '+' : '−'}${Math.abs(atraso).toFixed(1).replace('.', ',')} s`}</Text>
+                        <Text style={s.sincSub}>{atraso === 0 ? 'original' : atraso > 0 ? 'atrasada' : 'adiantada'}</Text>
+                      </Animated.View>
+                      {[0.1, 0.5].map((d) => (
+                        <Pressable key={d} style={({ pressed }) => [s.lgPassoBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(d)} testID={`sinc+${d}`}><Text style={s.lgPassoTxt}>{d === 0.1 ? '+0,1' : '+0,5'}</Text></Pressable>
+                      ))}
+                    </View>
+                    <Text style={s.lgDica}>Legenda antes da fala: <Text style={{ color: '#FFF' }}>+</Text>   ·   depois da fala: <Text style={{ color: '#FFF' }}>−</Text></Text>
+                    <View style={s.lgAcoes}>
+                      <Pressable style={[s.buscarBtn, { flex: 1, marginTop: 0 }]} onPress={() => setPainel('sinc')} testID="abrir-sinc">
+                        <Ionicons name="pulse" size={15} color="#FFF" />
+                        <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
+                      </Pressable>
+                      {atraso !== 0 || escala !== 1 ? (
+                        <Pressable style={s.lgZerar} onPress={() => ajustarAtraso(null)} testID="sinc-zerar" accessibilityLabel="Voltar ao original"><Ionicons name="refresh" size={16} color="#FFF" /></Pressable>
+                      ) : null}
+                    </View>
+                    <View style={s.lgChips}>
+                      <View style={[s.lgChip, escala !== 1 && { backgroundColor: 'rgba(124,92,255,0.18)' }]}>
+                        <Ionicons name="speedometer-outline" size={12} color={escala !== 1 ? COR.roxoClaro : COR.mudo} />
+                        <Text style={[s.lgChipTxt, escala !== 1 && { color: COR.roxoClaro }]}>{escala === 1 ? 'Velocidade original' : `Velocidade corrigida · ${nomeRazao(escala)}`}</Text>
+                      </View>
+                    </View>
                   </View>
-                  <Text style={s.painelVazio}>"+" se a legenda aparece antes da fala, "−" se aparece depois.</Text>
-                  <Text style={s.painelVazio}>Velocidade da legenda: {escala === 1 ? 'original' : `corrigida (${nomeRazao(escala)})`}</Text>
-                  {atraso !== 0 || escala !== 1 ? (
-                    <Pressable onPress={() => ajustarAtraso(null)} hitSlop={8} testID="sinc-zerar"><Text style={[s.painelVazio, { color: COR.roxoClaro, marginTop: 8 }]}>Voltar ao original (0,0 s)</Text></Pressable>
-                  ) : null}
                 </>
               ) : null}
-              {busca.st === '' ? (
-                legExt ? (
-                  <Pressable style={[s.buscarBtn, { backgroundColor: COR.superficie2 }]} onPress={procurarLegendas}>
-                    <Ionicons name="list" size={15} color="#FFF" />
-                    <Text style={s.buscarTxt}>Ver outras versões</Text>
-                  </Pressable>
-                ) : (
-                  <>
-                    <Pressable style={s.buscarBtn} onPress={ativarAuto}>
-                      <Ionicons name="sparkles" size={15} color="#FFF" />
-                      <Text style={s.buscarTxt}>Ativar legenda em português</Text>
-                    </Pressable>
-                    <Text style={s.painelVazio}>Escolhe sozinha a versão que encaixa neste {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
-                    <Pressable onPress={procurarLegendas} hitSlop={8}><Text style={[s.painelVazio, { color: COR.roxoClaro, marginTop: 10 }]}>Prefiro escolher a versão</Text></Pressable>
-                  </>
-                )
-              ) : busca.st === 'buscando' ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>{busca.passo || 'Procurando…'}</Text></View>
+
+              {/* versões */}
+              {busca.st === 'buscando' ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>{busca.passo || 'Procurando…'}</Text></View>
               ) : busca.st === 'erro' ? (
                 <>
                   <Text style={s.painelVazio}>{busca.erro}</Text>
                   <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Tentar de novo</Text></Pressable>
                 </>
-              ) : !busca.itens.length ? (
+              ) : busca.st === 'ok' && !busca.itens.length ? (
                 <>
-                  <Text style={s.painelVazio}>Nenhuma legenda em português encontrada para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+                  <Text style={s.painelVazio}>Nenhuma legenda em português para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
                   {busca.diag ? <Text style={[s.painelVazio, { fontSize: 9.5, opacity: 0.7 }]} selectable>{busca.diag}</Text> : null}
                   <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Buscar de novo</Text></Pressable>
                 </>
-              ) : (
+              ) : busca.st === 'ok' ? (
                 <>
-                  <Text style={s.painelVazio}>Escolha a versão. Se ficar fora de sincronia, tente outra ou ajuste.</Text>
+                  <Text style={s.painelRot}>VERSÕES · {busca.itens.length}</Text>
                   {busca.itens.map((o) => (
                     <Pressable key={o.id} onPress={() => usarLegenda(o)} disabled={!!busca.baixando} style={[s.legOp, legExt?.id === o.id && { borderColor: COR.roxo }]}>
                       <View style={{ flex: 1 }}>
@@ -1052,6 +1060,12 @@ export default function Player() {
                     </Pressable>
                   ))}
                 </>
+              ) : (
+                <Pressable onPress={procurarLegendas} style={s.lgLink} hitSlop={6} testID="ver-versoes">
+                  <Ionicons name="list" size={14} color={COR.roxoClaro} />
+                  <Text style={s.lgLinkTxt}>{legExt ? 'Trocar de versão' : 'Escolher a versão'}</Text>
+                  <Ionicons name="chevron-forward" size={14} color={COR.roxoClaro} />
+                </Pressable>
               )}
             </ScrollView>
           </Pressable>
@@ -1069,25 +1083,7 @@ export default function Player() {
         </Pressable>
       ) : null}
       {painel === 'sinc' && legExt ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 360 }]} onPress={() => {}}>
-            <Text style={s.painelTit}>Sincronizar</Text>
-            <Text style={s.painelVazio}>Deixe o vídeo rodando e toque na fala no instante em que ela começar. Para corrigir legenda que escorrega, faça de novo 5+ min depois.</Text>
-            <FlatList
-              data={legExt.cues}
-              keyExtractor={(_, i) => String(i)}
-              initialScrollIndex={idxAgora()}
-              getItemLayout={(_, i) => ({ length: 58, offset: 58 * i, index: i })}
-              contentContainerStyle={{ gap: 0, paddingTop: 10, paddingBottom: 30 }}
-              renderItem={({ item: c }) => (
-                <Pressable onPress={() => sincronizarCom(c[0])} style={s.falaLinha}>
-                  <Text style={s.falaTempo}>{tempo(c[0])}</Text>
-                  <Text style={s.falaTxt} numberOfLines={2}>{c[2].replace(/\n/g, ' ')}</Text>
-                </Pressable>
-              )}
-            />
-          </Pressable>
-        </Pressable>
+        <JanelaSinc player={player} cues={legExt.cues} atraso={atraso} escala={escala} largura={Math.min(640, larg - 32)} linhas={alt < 480 ? 3 : 5} onEscolher={sincronizarCom} onFechar={() => setPainel('legendas')} />
       ) : null}
 
       {painel === 'lista' ? (
@@ -1161,6 +1157,36 @@ function Pilula({ icone, txt, onPress, direita }: { icone: keyof typeof Ionicons
     </Pressable>
   );
 }
+/** Sincronizar pela fala: faixa sobre o vídeo com só as falas de agora (atualiza 4x por segundo).
+ * O vídeo continua rodando; você toca na fala no instante em que ela começa. */
+function JanelaSinc({ player, cues, atraso, escala, largura, linhas: n, onEscolher, onFechar }: { player: any; cues: Cue[]; atraso: number; escala: number; largura: number; linhas: number; onEscolher: (c: number) => void; onFechar: () => void }) {
+  const [t, setT] = useState(() => ((player.currentTime || 0) - atraso) / escala);
+  useEffect(() => { const id = setInterval(() => setT(((player.currentTime || 0) - atraso) / escala), 250); return () => clearInterval(id); }, [player, atraso, escala]);
+  let i = cues.findIndex((x) => x[1] >= t);
+  if (i < 0) i = cues.length - 1;
+  const ini = Math.max(0, i - Math.floor(n / 2));
+  const linhas = cues.slice(ini, ini + n);
+  return (
+    <View style={[s.jsCaixa, { width: largura, marginLeft: -largura / 2 }]} testID="janela-sinc">
+      <View style={s.jsTopo}>
+        <Ionicons name="pulse" size={15} color={COR.roxoClaro} />
+        <Text style={s.jsTit}>Toque na fala no instante em que ela começar</Text>
+        <Pressable onPress={onFechar} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={16} color="#FFF" /></Pressable>
+      </View>
+      {linhas.map((c, k) => {
+        const agora = ini + k === i && c[0] <= t;
+        return (
+          <Pressable key={ini + k} onPress={() => onEscolher(c[0])} style={({ pressed }) => [s.jsLinha, agora && s.jsLinhaAgora, pressed && { backgroundColor: COR.roxo }]}>
+            <Text style={[s.jsTxt, agora && { color: '#FFF' }]} numberOfLines={2}>{c[2].replace(/\n/g, ' ')}</Text>
+            {agora ? <Text style={s.jsSelo}>na legenda agora</Text> : null}
+          </Pressable>
+        );
+      })}
+      {n > 3 ? <Text style={s.jsDica}>Para legenda que escorrega com o tempo, sincronize de novo 5+ min depois: a velocidade é corrigida.</Text> : null}
+    </View>
+  );
+}
+
 /** contagem do card do próximo episódio: 1:42 ou 42 s */
 function contagem(seg: number) {
   const t = Math.max(0, Math.ceil(seg));
@@ -1241,6 +1267,35 @@ const s = StyleSheet.create({
   voltarPip: { height: 38, paddingHorizontal: 18, marginTop: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF' },
   cardBtn: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   cardBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
+  lgPainel: { paddingTop: 14 },
+  lgTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 },
+  lgFechar: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  lgAtiva: { height: 52, backgroundColor: COR.roxo },
+  lgReligar: { height: 52, borderWidth: 1, borderColor: 'rgba(155,133,255,0.45)' },
+  lgVersao: { fontFamily: FONTE.texto, fontSize: 10.5, color: 'rgba(255,255,255,0.72)', marginTop: 2 },
+  lgCard: { marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: COR.superficie2, gap: 10 },
+  lgAgoraRot: { fontFamily: FONTE.titulo, fontSize: 9, letterSpacing: 0.6, color: COR.mudo },
+  lgAgora: { fontFamily: FONTE.textoForte, fontSize: 13, lineHeight: 18, color: '#FFF', marginTop: -6, minHeight: 36 },
+  lgPasso: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  lgPassoBtn: { width: 46, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.07)' },
+  lgPassoTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF', fontVariant: ['tabular-nums'] },
+  lgValor: { flex: 1, alignItems: 'center' },
+  lgDica: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, textAlign: 'center', marginTop: -2 },
+  lgAcoes: { flexDirection: 'row', gap: 8 },
+  lgZerar: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  lgChips: { flexDirection: 'row' },
+  lgChip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.06)' },
+  lgChipTxt: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
+  lgLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, alignSelf: 'flex-start' },
+  lgLinkTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: COR.roxoClaro },
+  jsCaixa: { position: 'absolute', left: '50%', bottom: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(12,13,19,0.88)', gap: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)' },
+  jsTopo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  jsTit: { flex: 1, fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
+  jsLinha: { minHeight: 44, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(255,255,255,0.05)', borderLeftWidth: 3, borderLeftColor: 'transparent' },
+  jsLinhaAgora: { backgroundColor: 'rgba(124,92,255,0.16)', borderLeftColor: COR.roxo },
+  jsTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 13, color: '#C9CED9' },
+  jsSelo: { fontFamily: FONTE.texto, fontSize: 10, color: COR.roxoClaro },
+  jsDica: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
   veu: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
   painel: { position: 'absolute', top: 0, bottom: 0, width: 300, backgroundColor: 'rgba(15,17,24,0.97)', paddingHorizontal: 16, paddingTop: 16 },
   painelTit: { fontFamily: FONTE.titulo, fontSize: 16, color: '#FFF' },
