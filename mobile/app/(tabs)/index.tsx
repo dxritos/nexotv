@@ -157,7 +157,7 @@ export default function Inicio() {
       <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} scrollEventThrottle={64} onScroll={(e) => { const r = e.nativeEvent.contentOffset.y > 4; if (r !== rolou) setRolou(r); }}>
 
-      {/* lançamento da semana com melhor nota; "Continuar assistindo" logo abaixo */}
+      {/* destaque: filme em alta na semana que existe na lista; "Continuar assistindo" logo abaixo */}
       {destaque && lista ? <Destaque d={destaque} onAssistir={() => { const it = destaque.item; tocar([{ url: urlDe(lista, it), titulo: it.nome, tipo: 'vod', item: it, img: it.img }], 0); router.push('/player'); }} onDetalhes={() => abrirItem(destaque.item)} /> : montando ? <DestaqueCinza /> : null}
 
       {continuar.length ? (
@@ -344,7 +344,7 @@ function Destaque({ d, onAssistir, onDetalhes }: { d: TDestaque; onAssistir: () 
         : <LinearGradient colors={[tom(d.cor, 0.15), tom(d.cor, 0.65)]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
       <LinearGradient colors={['rgba(8,9,13,0.95)', 'rgba(8,9,13,0.6)', 'rgba(8,9,13,0)']} locations={[0.2, 0.55, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
       <View style={s.destIn}>
-        <Text style={s.destRot}>LANÇAMENTO DA SEMANA</Text>
+        <Text style={s.destRot}>{d.novo ? 'NOVO NA LISTA ESTA SEMANA' : 'EM ALTA NA SEMANA'}</Text>
         <Text style={s.destTit} numberOfLines={1}>{d.item.nome.replace(/\s*\(\d{4}\)\s*$/, '')}</Text>
         <View style={s.destMeta}>
           {nt ? <Text style={s.destNota}>★ {nt}</Text> : null}

@@ -96,28 +96,38 @@ export function escalaPorAncora(cues: Cue[], dur: number, c: number, v: number):
   return melhor.nota === Infinity ? base : { escala: melhor.escala, atraso: melhor.atraso };
 }
 
-/** Sincronizar pela fala com todos os toques: com 1 ponto adivinha a velocidade pela duração;
- * com 2+ pontos a pelo menos 60 s um do outro, mede a velocidade pela reta que passa por eles (mínimos quadrados)
- * e ancora o atraso no último toque. Toque errado (longe da reta) é descartado. */
-export function ajustePorPontos(cues: Cue[], dur: number, pts: Ponto[]): { escala: number; atraso: number; medido: boolean; usados: Ponto[] } {
-  const ult = pts[pts.length - 1];
+/** Sincronizar pela fala com todos os toques. Cada toque é um ponto (fala c ouvida no tempo v do vídeo).
+ * - Até 5 min de distância entre os toques: só acerta o atraso, mantendo a velocidade atual (adivinhar errava e escorregava).
+ * - Com 5+ min: mede a velocidade pela reta dos pontos (mínimos quadrados), descarta toque errado (> 2 s fora da reta)
+ *   e encosta na conversão de quadros mais próxima (23,976/24/25). Medida fora delas só vale com 3+ toques em 8+ min bem alinhados.
+ * - O atraso é a média dos pontos (o erro de reação de cada toque se compensa), não só o último toque. */
+export function ajustePorPontos(cues: Cue[], dur: number, pts: Ponto[], escalaAtual = 1): { escala: number; atraso: number; medido: boolean; usados: Ponto[] } {
   let usados = pts.slice(-8);
+  const atrasoCom = (a: number, ps: Ponto[]) => ps.reduce((x, p) => x + (p[1] - a * p[0]), 0) / ps.length;
   for (;;) {
     const cs = usados.map((p) => p[0]);
-    if (usados.length < 2 || Math.max(...cs) - Math.min(...cs) < 60) break;
+    const span = usados.length >= 2 ? Math.max(...cs) - Math.min(...cs) : 0;
+    if (span < 300) break;
     const n = usados.length, mc = cs.reduce((x, y) => x + y, 0) / n, mv = usados.reduce((x, p) => x + p[1], 0) / n;
     let sxy = 0, sxx = 0;
     for (const [c, v] of usados) { sxy += (c - mc) * (v - mv); sxx += (c - mc) ** 2; }
     const bruto = sxy / sxx;
-    const pior = usados.slice(0, -1).reduce((m, p, i) => { const r = Math.abs(p[1] - (mv + bruto * (p[0] - mc))); return r > m.r ? { r, i } : m; }, { r: 0, i: -1 });
-    if (pior.r > 2.5 && usados.length > 2) { usados = usados.filter((_, i) => i !== pior.i); continue; }
-    if (!(bruto > 0.9 && bruto < 1.1)) { usados = [ult]; break; } // pontos incoerentes: recomeça do último
-    // quase 1 (diferença menor que o erro do toque): fica 1, em vez de encostar em 24/23,976
-    const a = Math.abs(bruto - 1) < 0.0015 ? 1 : razaoMedida(bruto);
-    return { escala: a, atraso: ult[1] - a * ult[0], medido: true, usados };
+    const res = usados.map((p) => Math.abs(p[1] - (mv + bruto * (p[0] - mc))));
+    const pior = res.reduce((m, r, i) => (r > res[m] ? i : m), 0);
+    if (res[pior] > 2 && usados.length > 2) { usados = usados.filter((_, i) => i !== pior); continue; }
+    const perto = RAZOES.reduce((m, r) => (Math.abs(r - bruto) < Math.abs(m - bruto) ? r : m), 1);
+    // quase 1 (1 e 24/23,976 não se separam pelo toque): fica 1
+    let a = escalaAtual;
+    if (Math.abs(bruto - 1) < 0.0015) a = 1;
+    else if (Math.abs(perto - bruto) / perto < 0.006) a = perto;
+    else if (n >= 3 && span >= 480 && Math.max(...res) < 1 && bruto > 0.95 && bruto < 1.05) a = bruto;
+    else return { escala: escalaAtual, atraso: atrasoCom(escalaAtual, usados.slice(-1)), medido: false, usados };
+    return { escala: a, atraso: atrasoCom(a, usados), medido: true, usados };
   }
-  const g = escalaPorAncora(cues, dur, ult[0], ult[1]);
-  return { ...g, medido: false, usados };
+  // pouco espaço entre os toques: velocidade atual; atraso pela média dos toques próximos (compensa o tempo de reação)
+  const ult = usados[usados.length - 1];
+  const perto = usados.filter((p) => Math.abs(p[0] - ult[0]) < 300);
+  return { escala: escalaAtual, atraso: atrasoCom(escalaAtual, perto), medido: false, usados };
 }
 
 /** 2 toques bem separados: razão medida, encostada na comum mais próxima (se estiver a menos de 0,4%) */

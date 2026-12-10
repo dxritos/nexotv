@@ -119,6 +119,7 @@ async function lookup(env, type, title, year) {
     title: det.title || det.name || '',
     overview,
     rating: det.vote_average ? Math.round(det.vote_average * 10) / 10 : 0,
+    votes: det.vote_count || 0, // nota com poucos votos (curta desconhecida com 10,0) não vai para o destaque
     year: date.slice(0, 4),
     runtime,
     genres: (det.genres || []).map((g) => g.name).slice(0, 3).join(', '),

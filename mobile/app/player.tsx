@@ -460,13 +460,13 @@ export default function Player() {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
     // todos os toques desta legenda entram na conta: com 2+ a 1 min de distância, a velocidade é medida (não adivinhada)
-    const r = ajustePorPontos(legExt.cues, player.duration || 0, [...pontos.current.filter((p) => Math.abs(p[0] - c) > 5), [c, v]]);
+    const r = ajustePorPontos(legExt.cues, player.duration || 0, [...pontos.current.filter((p) => Math.abs(p[0] - c) > 5), [c, v]], escala);
     pontos.current = r.usados;
     pontoSinc.current = { c, v };
     const a = r.escala, b = Math.round(r.atraso * 100) / 100;
     setEscala(a); setAtraso(b);
     gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala: a, pts: pontos.current });
-    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}× (${r.medido ? `medida com ${r.usados.length} pontos` : 'estimada pela duração'})`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}× (${r.medido ? `medida com ${r.usados.length} toques` : `mantida; ${r.usados.length} toque(s), a velocidade é medida com toques a 5+ min de distância`})`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
     setPainel(''); setDicaSinc(false); avisar(a !== escala ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
   }
   // fala que a legenda acha que é agora: a lista de sincronia abre nela
@@ -960,7 +960,7 @@ export default function Player() {
                     <Ionicons name="pulse" size={15} color="#FFF" />
                     <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
                   </Pressable>
-                  <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala que você acabou de ouvir. Se escorregar com o tempo, faça de novo mais adiante no episódio. Ajuste fino:</Text>
+                  <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala no instante em que ela começar. Se escorregar com o tempo, sincronize de novo 5+ min depois: a velocidade é corrigida. Ajuste fino:</Text>
                   <View style={s.sinc}>
                     <Pressable style={({ pressed }) => [s.sincBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(-0.5)} testID="sinc-menos"><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
                     <Animated.View style={{ alignItems: 'center', transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }] }}>
@@ -1038,7 +1038,7 @@ export default function Player() {
         <Pressable style={s.veu} onPress={() => setPainel('')}>
           <Pressable style={[s.painel, { right: 0, width: 360 }]} onPress={() => {}}>
             <Text style={s.painelTit}>Sincronizar</Text>
-            <Text style={s.painelVazio}>Deixe o vídeo rodando. Quando ouvir uma fala, toque nela aqui.</Text>
+            <Text style={s.painelVazio}>Deixe o vídeo rodando e toque na fala no instante em que ela começar. Para corrigir legenda que escorrega, faça de novo 5+ min depois.</Text>
             <FlatList
               data={legExt.cues}
               keyExtractor={(_, i) => String(i)}

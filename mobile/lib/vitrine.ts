@@ -1,4 +1,4 @@
-// Início: destaque (lançamento da semana com melhor nota), fileiras de adicionados recentemente, Top 10 da semana
+// Início: destaque (filme em alta na semana que existe na lista), fileiras de adicionados recentemente, Top 10 da semana
 // (ou mais bem avaliados) e "Porque você assistiu X" (TMDB).
 // O catálogo é montado aos poucos em segundo plano (sem travar) e só no Wi-Fi, para não gastar dados móveis.
 import * as Network from 'expo-network';
@@ -13,7 +13,7 @@ import { listaLeve } from './rastro';
 
 export type Fileira = { id: string; titulo: string; itens: Item[]; top?: boolean; selos?: Record<string, string> }; // top: Top 10 numerado; selos: texto na faixa do pôster (id → "T2 · E5")
 /** banner do topo da Início */
-export type Destaque = { item: Item; sinopse: string; nota: number; ano: string; duracao: number; genero: string; fundo: string; cor: string };
+export type Destaque = { item: Item; novo?: boolean; sinopse: string; nota: number; ano: string; duracao: number; genero: string; fundo: string; cor: string };
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 async function podeBaixar() {
@@ -127,16 +127,24 @@ export function useVitrine(lista: Lista | null, rec: Recente[]) {
           if (melhores.length < 5) melhores = await doTmdb(['top_movie', 'top_tv']);
           if (melhores.length >= 5) out.push({ id: 'melhores', titulo: 'Mais bem avaliados', itens: melhores });
         }
-        // destaque: filme que entrou na lista nos últimos 7 dias com a melhor nota (sem nota: o mais novo);
-        // o servidor não informa a data: o 1º lançamento do TMDB (nos cinemas agora) que existe na lista
+        // destaque: filme conhecido que chegou na lista nesta semana. A nota do servidor da lista não serve
+        // (curta desconhecida aparecia com 10,0): vale o que está em alta no TMDB (semana, cinemas, streamings do Brasil)
+        // e, no fim, os novos da semana — sempre conferidos no TMDB: 100+ votos e 60+ min (nada de curta).
         const semana = Date.now() / 1000 - 7 * 86400;
-        const daSemana = vod.filter((x) => ok(x) && (x.adicionado || 0) >= semana)
-          .sort((a, b) => ((b.nota || 0) <= 10 ? b.nota || 0 : 0) - ((a.nota || 0) <= 10 ? a.nota || 0 : 0) || (b.adicionado || 0) - (a.adicionado || 0));
-        const escolhido = daSemana[0] || (await doTmdb(['novos_movie'])).find((x) => x.tipo === 'vod');
+        const daSemana = vod.filter((x) => ok(x) && (x.adicionado || 0) >= semana);
+        const idsSemana = new Set(daSemana.map((x) => x.id));
+        const emAlta = (await doTmdb(['semana_movie', 'novos_movie', 'br_movie'])).filter((x) => x.tipo === 'vod');
+        const cands: Item[] = [];
+        for (const x of [...emAlta.filter((y) => idsSemana.has(y.id)), ...emAlta, ...daSemana.sort((a, b) => (b.adicionado || 0) - (a.adicionado || 0))]) if (!cands.some((c) => c.id === x.id)) cands.push(x);
         let dest: Destaque | null = null;
-        if (escolhido) {
-          const m = await meta('movie', escolhido.nome);
-          if (m.found && (m.backdrop || m.cor)) dest = { item: escolhido, sinopse: m.overview || '', nota: (escolhido.nota || 0) <= 10 && escolhido.nota ? escolhido.nota : m.rating || 0, ano: m.year || '', duracao: (m.runtime || 0) * 60, genero: m.genres || '', fundo: m.backdrop || '', cor: m.cor || '' };
+        for (const it of cands.slice(0, 8)) {
+          if (!vivo) return;
+          const m = await meta('movie', it.nome);
+          if (!m.found || !(m.backdrop || m.cor)) continue;
+          if (m.runtime && m.runtime < 60) continue; // curta
+          if (m.votes !== undefined && m.votes < 100) continue; // nota de poucos votos
+          dest = { item: it, novo: idsSemana.has(it.id), sinopse: m.overview || '', nota: m.rating || 0, ano: m.year || '', duracao: (m.runtime || 0) * 60, genero: m.genres || '', fundo: m.backdrop || '', cor: m.cor || '' };
+          break;
         }
         if (vivo) setDestaque(dest);
         if (ultimo) {
