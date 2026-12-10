@@ -26,7 +26,7 @@ import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/li
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
 import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
-import { ajustePorPontos, baixarLegenda, buscarLegendas, encaixe, escolhaDe, falaEm, gravarEscolha, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
+import { atrasoEm, baixarLegenda, buscarLegendas, comToque, encaixe, escolhaDe, falaEm, gravarEscolha, tempoLegenda, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
@@ -244,7 +244,7 @@ export default function Player() {
         if (!e) return;
         if (e.off) { if (atual()?.url === f.url) setGuardada(e); return; } // desligada: não liga sozinha, mas lembra a sincronia
         // escolhas antigas (sem v: 2) vinham com velocidade errada da regra anterior: volta para 1
-        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); pontos.current = e.pts || []; player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); pontos.current = [...(e.pts || [])].sort((x, y) => x[1] - y[1]); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
     // telas simultâneas: pega a vaga desta tela no site (arquivo baixado não usa conexão da lista)
@@ -398,7 +398,9 @@ export default function Player() {
       // pulou mais de 2 min depois de sincronizar: oferece conferir a sincronia (um 2º ponto acerta a velocidade)
       if (antes >= 0 && pontoSinc.current && Math.abs(agora - antes) > 120) { setDicaSinc(true); clearTimeout(dica); dica = setTimeout(() => setDicaSinc(false), 9000); }
       antes = agora;
-      const t = falaEm(legExt.cues, (agora - atraso) / escala); setFala((x) => (x === t ? x : t));
+      const t = falaEm(legExt.cues, tempoLegenda(agora, pontos.current, escala, atraso)); setFala((x) => (x === t ? x : t));
+      // o atraso mostrado no painel é o do trecho em que o vídeo está
+      if (pontos.current.length) { const b = Math.round(atrasoEm(agora, pontos.current, escala, atraso) * 100) / 100; setAtraso((x) => (Math.abs(x - b) < 0.05 ? x : b)); }
     }, 200);
     return () => { clearInterval(id); clearTimeout(dica); };
   }, [legExt, atraso, escala, player]);
@@ -481,27 +483,32 @@ export default function Player() {
   }
   const pulso = useRef(new Animated.Value(0)).current;
   function ajustarAtraso(d: number | null) {
-    const n = d === null ? 0 : Math.round((atraso + d) * 10) / 10;
+    const n = d === null ? 0 : Math.round((atraso + d) * 100) / 100;
     const e = d === null ? 1 : escala;
-    setAtraso(n); setEscala(e);
     if (d === null) { pontoSinc.current = null; pontos.current = []; }
+    else if (pontos.current.length) {
+      // ajuste fino vale para o trecho atual: move o toque que manda nele
+      const v = player.currentTime || 0;
+      let i = 0;
+      pontos.current.forEach((p, k) => { if (p[1] <= v + 0.01) i = k; });
+      pontos.current = pontos.current.map((p, k) => (k === i ? [p[0], p[1] + d] as [number, number] : p));
+    }
+    setAtraso(n); setEscala(e);
     if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala: e, pts: pontos.current });
     pulso.setValue(1); Animated.timing(pulso, { toValue: 0, duration: 450, useNativeDriver: true }).start();
   }
   // sincronizar pela fala: você toca na fala que acabou de ouvir.
-  // 1 toque acerta o atraso; um 2º toque bem mais adiante (5+ min) corrige também a velocidade (legenda que escorrega)
+  // cada toque vale para o trecho dali para a frente (legenda de outra versão tem cortes diferentes)
   function sincronizarCom(c: number) {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
-    // todos os toques desta legenda entram na conta: com 2+ a 1 min de distância, a velocidade é medida (não adivinhada)
-    const r = ajustePorPontos(legExt.cues, player.duration || 0, [...pontos.current.filter((p) => Math.abs(p[0] - c) > 5), [c, v]], escala);
-    pontos.current = r.usados;
+    pontos.current = comToque(pontos.current, c, v);
     pontoSinc.current = { c, v };
-    const a = r.escala, b = Math.round(r.atraso * 100) / 100;
-    setEscala(a); setAtraso(b);
-    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala: a, pts: pontos.current });
-    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s, velocidade ${a.toFixed(4)}× (${r.medido ? `medida com ${r.usados.length} toques` : `mantida; ${r.usados.length} toque(s), a velocidade é medida com toques a 5+ min de distância`})`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
-    setPainel(''); setDicaSinc(false); avisar(a !== escala ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
+    const b = Math.round((v - escala * c) * 100) / 100;
+    setAtraso(b);
+    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala, pts: pontos.current });
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s a partir de ${tempo(v)} (${pontos.current.length} trecho(s) sincronizado(s))`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
+    setPainel(''); setDicaSinc(false); avisar('Sincronizado a partir daqui');
   }
 
   function sair() {
@@ -842,7 +849,7 @@ export default function Player() {
         </View>
       ) : null}
 
-      {fala && !pip ? (
+      {fala && !pip && painel !== 'sinc' ? (
         <View pointerEvents="none" style={[s.legenda, { bottom: ui ? 118 : 26 }]}>
           <Text style={[s.legendaTxt, { fontSize: larg > 700 ? 19 : 16 }]}>{fala}</Text>
         </View>
@@ -1083,7 +1090,7 @@ export default function Player() {
         </Pressable>
       ) : null}
       {painel === 'sinc' && legExt ? (
-        <JanelaSinc player={player} cues={legExt.cues} atraso={atraso} escala={escala} largura={Math.min(640, larg - 32)} linhas={alt < 480 ? 3 : 5} onEscolher={sincronizarCom} onFechar={() => setPainel('legendas')} />
+        <JanelaSinc player={player} cues={legExt.cues} pts={pontos.current} atraso={atraso} escala={escala} largura={Math.min(640, larg - 32)} linhas={alt < 480 ? 3 : 5} onEscolher={sincronizarCom} onFechar={() => setPainel('legendas')} />
       ) : null}
 
       {painel === 'lista' ? (
@@ -1157,15 +1164,22 @@ function Pilula({ icone, txt, onPress, direita }: { icone: keyof typeof Ionicons
     </Pressable>
   );
 }
-/** Sincronizar pela fala: faixa sobre o vídeo com só as falas de agora (atualiza 4x por segundo).
- * O vídeo continua rodando; você toca na fala no instante em que ela começa. */
-function JanelaSinc({ player, cues, atraso, escala, largura, linhas: n, onEscolher, onFechar }: { player: any; cues: Cue[]; atraso: number; escala: number; largura: number; linhas: number; onEscolher: (c: number) => void; onFechar: () => void }) {
-  const [t, setT] = useState(() => ((player.currentTime || 0) - atraso) / escala);
-  useEffect(() => { const id = setInterval(() => setT(((player.currentTime || 0) - atraso) / escala), 250); return () => clearInterval(id); }, [player, atraso, escala]);
-  let i = cues.findIndex((x) => x[1] >= t);
-  if (i < 0) i = cues.length - 1;
-  const ini = Math.max(0, i - Math.floor(n / 2));
-  const linhas = cues.slice(ini, ini + n);
+/** Sincronizar pela fala: faixa sobre o vídeo com as falas de 2 min antes até 1 min depois, aberta na de agora.
+ * A lista não anda sozinha (dá para rolar para trás quando a legenda está muito atrasada); só o destaque acompanha. */
+const ALT_FALA = 50;
+function JanelaSinc({ player, cues, pts, atraso, escala, largura, linhas: n, onEscolher, onFechar }: { player: any; cues: Cue[]; pts: [number, number][]; atraso: number; escala: number; largura: number; linhas: number; onEscolher: (c: number) => void; onFechar: () => void }) {
+  const agoraT = () => tempoLegenda(player.currentTime || 0, pts, escala, atraso);
+  const [t, setT] = useState(agoraT);
+  useEffect(() => { const id = setInterval(() => setT(agoraT()), 250); return () => clearInterval(id); }, [player, pts, atraso, escala]); // eslint-disable-line react-hooks/exhaustive-deps
+  // janela fixa ao abrir
+  const [faixa] = useState(() => {
+    const t0 = agoraT();
+    let ini = cues.findIndex((x) => x[1] >= t0 - 120); if (ini < 0) ini = Math.max(0, cues.length - 1);
+    let fim = cues.findIndex((x) => x[0] > t0 + 60); if (fim < 0) fim = cues.length;
+    let atual = cues.findIndex((x) => x[1] >= t0); if (atual < 0) atual = cues.length - 1;
+    return { ini, itens: cues.slice(ini, Math.max(ini + 1, fim)), foco: Math.max(0, atual - ini - Math.floor(n / 2)) };
+  });
+  const atualIdx = cues.findIndex((x) => x[0] <= t && x[1] >= t);
   return (
     <View style={[s.jsCaixa, { width: largura, marginLeft: -largura / 2 }]} testID="janela-sinc">
       <View style={s.jsTopo}>
@@ -1173,16 +1187,24 @@ function JanelaSinc({ player, cues, atraso, escala, largura, linhas: n, onEscolh
         <Text style={s.jsTit}>Toque na fala no instante em que ela começar</Text>
         <Pressable onPress={onFechar} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={16} color="#FFF" /></Pressable>
       </View>
-      {linhas.map((c, k) => {
-        const agora = ini + k === i && c[0] <= t;
-        return (
-          <Pressable key={ini + k} onPress={() => onEscolher(c[0])} style={({ pressed }) => [s.jsLinha, agora && s.jsLinhaAgora, pressed && { backgroundColor: COR.roxo }]}>
-            <Text style={[s.jsTxt, agora && { color: '#FFF' }]} numberOfLines={2}>{c[2].replace(/\n/g, ' ')}</Text>
-            {agora ? <Text style={s.jsSelo}>na legenda agora</Text> : null}
-          </Pressable>
-        );
-      })}
-      {n > 3 ? <Text style={s.jsDica}>Para legenda que escorrega com o tempo, sincronize de novo 5+ min depois: a velocidade é corrigida.</Text> : null}
+      <FlatList
+        data={faixa.itens}
+        style={{ height: ALT_FALA * n }}
+        keyExtractor={(_, k) => String(faixa.ini + k)}
+        initialScrollIndex={Math.min(faixa.foco, Math.max(0, faixa.itens.length - n))}
+        getItemLayout={(_, k) => ({ length: ALT_FALA, offset: ALT_FALA * k, index: k })}
+        showsVerticalScrollIndicator
+        renderItem={({ item: c, index: k }) => {
+          const agora = faixa.ini + k === atualIdx;
+          return (
+            <Pressable onPress={() => onEscolher(c[0])} style={({ pressed }) => [s.jsLinha, agora && s.jsLinhaAgora, pressed && { backgroundColor: COR.roxo }]}>
+              <Text style={[s.jsTxt, agora && { color: '#FFF' }]} numberOfLines={1}>{c[2].replace(/\n/g, ' ')}</Text>
+              {agora ? <Text style={s.jsSelo}>na legenda agora</Text> : null}
+            </Pressable>
+          );
+        }}
+      />
+      {n > 3 ? <Text style={s.jsDica}>Legenda muito atrasada? Role para cima. Vale daqui para a frente; se sair do tempo mais adiante, sincronize ali.</Text> : null}
     </View>
   );
 }
@@ -1291,7 +1313,7 @@ const s = StyleSheet.create({
   jsCaixa: { position: 'absolute', left: '50%', bottom: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(12,13,19,0.88)', gap: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)' },
   jsTopo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   jsTit: { flex: 1, fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
-  jsLinha: { minHeight: 44, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(255,255,255,0.05)', borderLeftWidth: 3, borderLeftColor: 'transparent' },
+  jsLinha: { height: ALT_FALA - 6, marginBottom: 6, borderRadius: 11, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(255,255,255,0.05)', borderLeftWidth: 3, borderLeftColor: 'transparent' },
   jsLinhaAgora: { backgroundColor: 'rgba(124,92,255,0.16)', borderLeftColor: COR.roxo },
   jsTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 13, color: '#C9CED9' },
   jsSelo: { fontFamily: FONTE.texto, fontSize: 10, color: COR.roxoClaro },

@@ -72,66 +72,18 @@ export function encaixe(cues: Cue[], dur: number): { nota: number; escala: numbe
   return { nota: 200 + sobra / 10, escala: 1 }; // legenda curta demais (falta pedaço)
 }
 
-// velocidades comuns entre legenda e vídeo (23,976 / 24 / 25 quadros por segundo)
-const RAZOES = [1, 23.976 / 25, 25 / 23.976, 24 / 25, 25 / 24, 23.976 / 24, 24 / 23.976];
-
-/** 1 toque em "Sincronizar pela fala": com o ponto (fala c no tempo v do vídeo), descobre também a velocidade.
- * A última fala tem de cair antes do fim do vídeo (sobram só os créditos): fica a razão que deixa a sobra
- * menor e não negativa. Sem duração, ou tocado perto do fim (não dá para saber), fica 1. */
-export function escalaPorAncora(cues: Cue[], dur: number, c: number, v: number): { escala: number; atraso: number } {
-  const base = { escala: 1, atraso: v - c };
-  if (!cues.length || !(dur > 300)) return base;
-  const ultima = cues[cues.length - 1][1];
-  if (ultima - c < 600) return base; // pouco trecho até o fim: a velocidade quase não muda nada
-  const maxCred = Math.max(300, dur * 0.15);
-  let melhor = { ...base, nota: Infinity };
-  for (const a of RAZOES) {
-    const b = v - a * c;
-    const sobra = dur - (a * ultima + b);
-    if (sobra < -15 || sobra > maxCred) continue;
-    // empate entre razões quase iguais: prefere 1, depois 23,976↔25 (o caso comum), depois as de 24
-    const nota = Math.abs(sobra) + (a === 1 ? 0 : a === RAZOES[1] || a === RAZOES[2] ? 8 : 30);
-    if (nota < melhor.nota) melhor = { escala: a, atraso: b, nota };
-  }
-  return melhor.nota === Infinity ? base : { escala: melhor.escala, atraso: melhor.atraso };
+// Sincronia por trecho: legenda de outra versão (HDTV × WEB) tem cortes diferentes do vídeo e a diferença muda em degraus.
+// Cada toque em "Sincronizar pela fala" vale do ponto em que foi feito para a frente, até o próximo toque.
+/** atraso (s) que vale no tempo v do vídeo: o do último toque antes de v (antes do 1º toque, o do 1º) */
+export function atrasoEm(v: number, pts: Ponto[], escala: number, atraso: number): number {
+  if (!pts.length) return atraso;
+  let p = pts[0];
+  for (const x of pts) if (x[1] <= v + 0.01) p = x; else break;
+  return p[1] - escala * p[0];
 }
-
-/** Sincronizar pela fala com todos os toques. Cada toque é um ponto (fala c ouvida no tempo v do vídeo).
- * - Até 5 min de distância entre os toques: só acerta o atraso, mantendo a velocidade atual (adivinhar errava e escorregava).
- * - Com 5+ min: mede a velocidade pela reta dos pontos (mínimos quadrados), descarta toque errado (> 2 s fora da reta)
- *   e encosta na conversão de quadros mais próxima (23,976/24/25). Medida fora delas só vale com 3+ toques em 8+ min bem alinhados.
- * - O atraso é a média dos pontos (o erro de reação de cada toque se compensa), não só o último toque. */
-export function ajustePorPontos(cues: Cue[], dur: number, pts: Ponto[], escalaAtual = 1): { escala: number; atraso: number; medido: boolean; usados: Ponto[] } {
-  let usados = pts.slice(-8);
-  const atrasoCom = (a: number, ps: Ponto[]) => ps.reduce((x, p) => x + (p[1] - a * p[0]), 0) / ps.length;
-  for (;;) {
-    const cs = usados.map((p) => p[0]);
-    const span = usados.length >= 2 ? Math.max(...cs) - Math.min(...cs) : 0;
-    if (span < 300) break;
-    const n = usados.length, mc = cs.reduce((x, y) => x + y, 0) / n, mv = usados.reduce((x, p) => x + p[1], 0) / n;
-    let sxy = 0, sxx = 0;
-    for (const [c, v] of usados) { sxy += (c - mc) * (v - mv); sxx += (c - mc) ** 2; }
-    const bruto = sxy / sxx;
-    const res = usados.map((p) => Math.abs(p[1] - (mv + bruto * (p[0] - mc))));
-    const pior = res.reduce((m, r, i) => (r > res[m] ? i : m), 0);
-    if (res[pior] > 2 && usados.length > 2) { usados = usados.filter((_, i) => i !== pior); continue; }
-    const perto = RAZOES.reduce((m, r) => (Math.abs(r - bruto) < Math.abs(m - bruto) ? r : m), 1);
-    // quase 1 (1 e 24/23,976 não se separam pelo toque): fica 1
-    let a = escalaAtual;
-    if (Math.abs(bruto - 1) < 0.0015) a = 1;
-    else if (Math.abs(perto - bruto) / perto < 0.006) a = perto;
-    else if (n >= 3 && span >= 480 && Math.max(...res) < 1 && bruto > 0.95 && bruto < 1.05) a = bruto;
-    else return { escala: escalaAtual, atraso: atrasoCom(escalaAtual, usados.slice(-1)), medido: false, usados };
-    return { escala: a, atraso: atrasoCom(a, usados), medido: true, usados };
-  }
-  // pouco espaço entre os toques: velocidade atual; atraso pela média dos toques próximos (compensa o tempo de reação)
-  const ult = usados[usados.length - 1];
-  const perto = usados.filter((p) => Math.abs(p[0] - ult[0]) < 300);
-  return { escala: escalaAtual, atraso: atrasoCom(escalaAtual, perto), medido: false, usados };
-}
-
-/** 2 toques bem separados: razão medida, encostada na comum mais próxima (se estiver a menos de 0,4%) */
-export function razaoMedida(a: number): number {
-  const perto = RAZOES.reduce((m, r) => (Math.abs(r - a) < Math.abs(m - a) ? r : m), 1);
-  return Math.abs(perto - a) / perto < 0.004 ? perto : a;
+/** tempo da legenda que corresponde ao tempo v do vídeo */
+export const tempoLegenda = (v: number, pts: Ponto[], escala: number, atraso: number) => (v - atrasoEm(v, pts, escala, atraso)) / escala;
+/** novo toque (fala c ouvida no tempo v): substitui toques a menos de 20 s dele e mantém a lista em ordem */
+export function comToque(pts: Ponto[], c: number, v: number): Ponto[] {
+  return [...pts.filter((p) => Math.abs(p[1] - v) >= 20), [c, v] as Ponto].sort((x, y) => x[1] - y[1]).slice(-40);
 }
