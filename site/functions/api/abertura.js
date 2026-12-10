@@ -4,7 +4,8 @@ import { json, fail, deviceAuth, termLog } from '../../src/lib.js';
 import { cleanTitle, tmdbId } from './meta.js';
 
 const API = 'https://api.theintrodb.org/v4/media';
-const TTL_OK = 7 * 86400, TTL_VAZIO = 86400;
+// sem a abertura marcada: guarda pouco (a comunidade marca depois e o botão passa a aparecer no mesmo dia)
+const TTL_OK = 7 * 86400, TTL_PARCIAL = 6 * 3600, TTL_VAZIO = 6 * 3600;
 
 const chave = (k) => new Request('https://cache.nexotv/abertura/' + encodeURIComponent(k));
 async function doCache(k) { try { const r = await caches.default.match(chave(k)); return r ? r.json() : null; } catch { return null; } }
@@ -33,7 +34,7 @@ export async function onRequestGet({ request, env, ctx }) {
   if (title.length < 2) return fail('Título inválido.');
   const d0 = Number(q.get('dur'));
   const dur = Number.isFinite(d0) && d0 > 0 ? d0 : 0; // vídeo sem duração conhecida (Infinity) não vai para a TheIntroDB
-  const k = `a1|${title.toLowerCase()}|${year}|${s}|${e}|${Math.round(dur / 60)}`;
+  const k = `a2|${title.toLowerCase()}|${year}|${s}|${e}|${Math.round(dur / 60)}`;
   const c = await doCache(k);
   if (c) return json(c);
 
@@ -69,6 +70,6 @@ export async function onRequestGet({ request, env, ctx }) {
   const tem = out.intro || out.recap || out.credits;
   const f = (t) => (t ? `${t[0]}–${t[1]} s` : '—');
   await log(tem ? 'info' : 'aviso', tem ? `marcações: abertura ${f(out.intro)} · resumo ${f(out.recap)} · créditos ${f(out.credits)}` : 'episódio sem marcação no TheIntroDB', { tmdb: id, dur });
-  guardar(ctx, k, out, tem ? TTL_OK : TTL_VAZIO);
+  guardar(ctx, k, out, out.intro ? TTL_OK : tem ? TTL_PARCIAL : TTL_VAZIO);
   return json(out);
 }
