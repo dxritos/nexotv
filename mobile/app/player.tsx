@@ -73,6 +73,8 @@ export default function Player() {
   const trilhasLogadas = useRef('');
   const prontoUrl = useRef(''); // vídeo que já abriu (readyToPlay) nesta faixa
   const trocouEm = useRef(0);
+  const ultUrl = useRef('');
+  const parado = useRef({ p: -1, desde: 0 });
   const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -126,6 +128,9 @@ export default function Player() {
   const live = faixa?.tipo === 'live';
   const carregar = (f: Faixa) => {
     prontoUrl.current = ''; trocouEm.current = Date.now();
+    // outro vídeo (não reconexão): a última posição boa era do episódio anterior e faria o novo pular para o fim dele
+    if (ultUrl.current !== f.url) { ultUrl.current = f.url; ultimaBoa.current = 0; }
+    parado.current = { p: -1, desde: Date.now() };
     hls.soltar();
     if (usaHlsJs(f.url) && !arquivoDe(f.url)) {
       player.replace(null);
@@ -362,6 +367,23 @@ export default function Player() {
       const d = player.duration || 0;
       setPos(p); setDur(d);
       ciclo += 1;
+      // travado: diz que está tocando mas a posição não anda (servidor da lista parou de mandar dados sem erro).
+      // Acontecia ao ir para o próximo episódio: o vídeo "abria" e ficava parado sem nunca reconectar.
+      if (!live && !saindo.current && !noMpvRef.current && !pausouAqui.current && !carregandoRef.current && !(d > 0 && d - p < 3)) {
+        const v: any = Platform.OS === 'web' ? videoDaTela() : null;
+        const querTocar = player.playing || (v && !v.paused);
+        const tr = parado.current;
+        if (!querTocar || Math.abs(p - tr.p) > 0.2) { tr.p = p; tr.desde = Date.now(); }
+        else if (Date.now() - tr.desde > 15000 && tentativas.current < TENTATIVAS) {
+          tr.desde = Date.now();
+          tentativas.current += 1;
+          logAviso('player', `Parado sem avançar há 15 s em ${tempo(p)}, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) });
+          if (p > 5) retomar.current = Math.max(retomar.current, p - 1);
+          setCarregando(true);
+          carregar(faixa);
+          return;
+        }
+      } else { parado.current.p = p; parado.current.desde = Date.now(); }
       // já tocando com retomada pendente (a posição salva chegou depois do vídeo abrir): aplica agora
       if (!live && retomar.current > 0 && player.playing && p > 0.5) { player.currentTime = retomar.current; retomar.current = 0; return; }
       if (!live && d > 0 && player.playing && p > 1 && retomar.current === 0) ultimaBoa.current = p;
