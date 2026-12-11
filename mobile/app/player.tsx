@@ -75,6 +75,7 @@ export default function Player() {
   const trocouEm = useRef(0);
   const ultUrl = useRef('');
   const parado = useRef({ p: -1, desde: 0 });
+  const pausouEm = useRef(0);
   const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -374,10 +375,10 @@ export default function Player() {
         const querTocar = player.playing || (v && !v.paused);
         const tr = parado.current;
         if (!querTocar || Math.abs(p - tr.p) > 0.2) { tr.p = p; tr.desde = Date.now(); }
-        else if (Date.now() - tr.desde > 15000 && tentativas.current < TENTATIVAS) {
+        else if (Date.now() - tr.desde > (Date.now() - trocouEm.current < 40000 ? 8000 : 15000) && tentativas.current < TENTATIVAS) {
           tr.desde = Date.now();
           tentativas.current += 1;
-          logAviso('player', `Parado sem avançar há 15 s em ${tempo(p)}, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) });
+          logAviso('player', `Parado sem avançar em ${tempo(p)}, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) });
           if (p > 5) retomar.current = Math.max(retomar.current, p - 1);
           setCarregando(true);
           carregar(faixa);
@@ -597,7 +598,18 @@ export default function Player() {
     if (pc) pc.telaCheia();
     else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
   };
-  const pausar = () => { if (player.playing) { pausouAqui.current = true; player.pause(); } else { pausouAqui.current = false; player.play(); } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
+  const pausar = () => {
+    if (player.playing) { pausouAqui.current = true; pausouEm.current = Date.now(); player.pause(); }
+    else {
+      pausouAqui.current = false;
+      // pausa longa: o servidor da lista fecha a conexão parada e o "play" dava erro + reconexão + travada.
+      // Volta já reconectando no mesmo ponto (1 recarga rápida em vez de erro e 20 s parado)
+      if (!live && faixa && pausouEm.current && Date.now() - pausouEm.current > 60000 && (player.currentTime || 0) > 5) {
+        logInfo('player', `Voltou de pausa de ${Math.round((Date.now() - pausouEm.current) / 60000)} min: reabrindo em ${tempo(player.currentTime || 0)}`);
+        retomar.current = Math.max(0, (player.currentTime || 0) - 1); setCarregando(true); carregar(faixa);
+      } else player.play();
+      pausouEm.current = 0;
+    } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
   const pular = (s: number, semUi = false) => { player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
   const trocarCanal = (d: number) => { const f = avancar(d); if (f) setFaixa(f); };
   const ir = (i: number) => { setPainel(''); const f = irPara(i); if (f) setFaixa(f); };
