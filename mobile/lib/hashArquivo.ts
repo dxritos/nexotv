@@ -7,6 +7,7 @@ import { logAviso } from './log';
 const BLOCO = 65536;
 const CHAVE = 'hash_arquivos';
 let memo: Record<string, { h: string; t: number } | 0> | null = null;
+const motivos: Record<string, string> = {}; // por que não deu (só nesta sessão, vai no log da busca)
 
 async function mapa() {
   if (!memo) { try { memo = JSON.parse((await AsyncStorage.getItem(CHAVE)) || '{}'); } catch { memo = {}; } }
@@ -22,7 +23,7 @@ function pedaco(url: string, ini: number, fim: number, ms: number): Promise<{ da
     x.responseType = 'arraybuffer';
     x.setRequestHeader('Range', `bytes=${ini}-${fim}`);
     x.onreadystatechange = () => {
-      if (x.readyState === 2 && x.status !== 206) { clearTimeout(t); x.abort(); falha(new Error(`servidor não aceita pedaços (${x.status || 'sem resposta'})`)); }
+      if (x.readyState === 2 && x.status !== 206) { clearTimeout(t); x.abort(); falha(new Error(x.status === 200 ? 'servidor não aceita pedaços (200)' : `servidor respondeu ${x.status || 'sem resposta'}`)); }
       if (x.readyState === 4 && x.status === 206) {
         clearTimeout(t);
         const total = Number(/\/(\d+)\s*$/.exec(x.getResponseHeader('Content-Range') || '')?.[1] || 0);
@@ -47,12 +48,28 @@ function somar(acc: [number, number], buf: ArrayBuffer) {
 }
 
 /** hash do arquivo (16 hex) ou '' (servidor não aceita pedaços / sem resposta). Fica guardado por link. */
-export async function hashDoArquivo(url: string, ms = 2500): Promise<string> {
+export async function hashDoArquivo(url: string, ms = 4000): Promise<string> {
   const m = await mapa();
   const g = m[url];
   if (g) return g.h;
-  if (g === 0) return '';
-  try {
+  if (g === 0) { motivos[url] = 'servidor não aceita pedaços'; return ''; }
+  // o servidor da lista (1 conexão) às vezes ainda está soltando o vídeo anterior: tenta 2 vezes
+  for (let n = 0; ; n++) {
+    try { return await calcular(m, url, ms); } catch (e: any) {
+      const msg = String(e?.message || e);
+      if (n === 0 && !/não aceita|pequeno/.test(msg)) { await new Promise((r) => setTimeout(r, 900)); continue; }
+      // servidor que não aceita pedaços: não tenta de novo neste link (evita atrasar toda abertura); outras falhas tentam na próxima
+      if (/não aceita|pequeno/.test(msg)) { m[url] = 0; guardar(); }
+      motivos[url] = msg;
+      logAviso('legenda', `Impressão digital do arquivo indisponível: ${msg}`);
+      return '';
+    }
+  }
+}
+export const motivoSemHash = (url: string) => motivos[url] || 'não calculada antes de abrir o vídeo';
+
+async function calcular(m: Record<string, { h: string; t: number } | 0>, url: string, ms: number) {
+  {
     const a = await pedaco(url, 0, BLOCO - 1, ms);
     if (!a.total || a.total < BLOCO * 2) throw new Error('arquivo pequeno ou sem tamanho');
     const b = await pedaco(url, a.total - BLOCO, a.total - 1, ms);
@@ -61,12 +78,8 @@ export async function hashDoArquivo(url: string, ms = 2500): Promise<string> {
     const h = acc[1].toString(16).padStart(8, '0') + acc[0].toString(16).padStart(8, '0');
     m[url] = { h, t: a.total };
     guardar();
+    delete motivos[url];
     return h;
-  } catch (e: any) {
-    // servidor que não aceita pedaços: não tenta de novo neste link (evita atrasar toda abertura); falha de rede tenta na próxima
-    if (/não aceita|pequeno/.test(String(e?.message))) { m[url] = 0; guardar(); }
-    logAviso('legenda', `Impressão digital do arquivo indisponível: ${e?.message || e}`);
-    return '';
   }
 }
 export async function tamanhoDoArquivo(url: string) { const g = (await mapa())[url]; return g ? g.t : 0; }

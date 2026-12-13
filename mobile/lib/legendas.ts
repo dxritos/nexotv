@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { aparelho } from './armazem';
 import type { Faixa } from './fila';
 import { SITE } from './site';
-import { hashGuardado, tamanhoDoArquivo } from './hashArquivo';
+import { hashGuardado, motivoSemHash, tamanhoDoArquivo } from './hashArquivo';
 import { logInfo } from './log';
 
 export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean; exato?: boolean }; // exato: feita para este arquivo (impressão digital)
@@ -29,7 +29,7 @@ export async function buscarLegendas(f: Faixa): Promise<{ itens: OpcaoLegenda[];
   const j = await get(params(f) + (h ? `&hash=${h}&bytes=${t}` : ''));
   const itens: OpcaoLegenda[] = j.itens || [];
   const n = itens.filter((x) => x.exato).length;
-  logInfo('legenda', h ? (n ? `Impressão digital achou ${n} legenda(s) feita(s) para este arquivo` : `Impressão digital: nenhuma legenda feita para este arquivo${j.hashInfo ? ` (${j.hashInfo})` : ''}`) : 'Busca sem impressão digital (arquivo não informou o tamanho)', { titulo: f.titulo, ep: f.temporada ? `T${f.temporada}E${f.episodio}` : undefined });
+  logInfo('legenda', h ? (n ? `Impressão digital achou ${n} legenda(s) feita(s) para este arquivo` : `Impressão digital: nenhuma legenda feita para este arquivo${j.hashInfo ? ` (${j.hashInfo})` : ''}`) : `Busca sem impressão digital (${motivoSemHash(f.url)})`, { titulo: f.titulo, ep: f.temporada ? `T${f.temporada}E${f.episodio}` : undefined });
   return { itens, diag: j.diag };
 }
 export async function baixarLegenda(f: Faixa, id: string): Promise<Cue[]> {

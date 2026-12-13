@@ -104,6 +104,9 @@ export default function Inicio() {
   const gap = 14;
   const wRec = Math.floor((area - gap * 4) / 5);
   const [rolou, setRolou] = useState(false);
+  // cabeçalho: transparente no topo; escuro sólido assim que rola (transição de 0,2 s)
+  const escuro = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(escuro, { toValue: rolou ? 1 : 0, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start(); }, [rolou, escuro]);
   const [sobre, setSobre] = useState(''); // card do Continuar com o mouse/foco em cima (mostra o ×)
   // passar do card para o × conta como "saiu do card": espera um instante antes de esconder
   const tX = useRef<any>(null);
@@ -133,7 +136,7 @@ export default function Inicio() {
       {destaque ? null : <Image source={require('../../assets/glow_purple.png')} style={s.brilho} pointerEvents="none" />}
       {/* imagem do destaque ocupando o topo (atrás da busca), sobe junto com a rolagem */}
       {destaque ? (
-        <Animated.View pointerEvents="none" style={[s.fundoTopo, { height: Math.round(Math.min(alt * 0.82, 360)), transform: [{ translateY: Animated.multiply(rolagem, -1) }] }]}>
+        <Animated.View pointerEvents="none" style={[s.fundoTopo, { opacity: escuro.interpolate({ inputRange: [0, 1], outputRange: [1, 0.25] }), height: Math.round(Math.min(alt * 0.82, 360)), transform: [{ translateY: Animated.multiply(rolagem, -1) }] }]}>
           {destaque.fundo ? <Image source={imgLeve(destaque.fundo, 'fundo')} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="right top" transition={250} />
             : <LinearGradient colors={[tom(destaque.cor, 0.2), tom(destaque.cor, 0.7)]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
           <LinearGradient colors={[COR.fundo, 'rgba(8,9,13,0.9)', 'rgba(8,9,13,0.5)', 'rgba(8,9,13,0)']} locations={[0, 0.25, 0.5, 0.75]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
@@ -141,6 +144,7 @@ export default function Inicio() {
         </Animated.View>
       ) : null}
       <View style={s.topo} onLayout={(e) => setTopoH(e.nativeEvent.layout.height)}>
+        <Animated.View pointerEvents="none" style={[s.topoFundo, { opacity: escuro }]} />
         <View style={{ flex: 1 }}>
           <Text style={s.ola}>{saudacao()}</Text>
           <Text style={s.frase} numberOfLines={1}>{txt}</Text>
@@ -438,7 +442,8 @@ const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: COR.fundo },
   tirar: { position: 'absolute', top: 6, right: 6, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(8,9,13,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
   brilho: { position: 'absolute', right: -380, top: -520, width: 1000, height: 1000, opacity: 0.55 },
-  topo: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 14 },
+  topo: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 8, zIndex: 2 },
+  topoFundo: { position: 'absolute', left: 0, right: 0, top: -60, bottom: 0, backgroundColor: 'rgba(8,9,13,0.94)', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.08)' },
   ola: { fontFamily: FONTE.titulo, fontSize: 20, color: COR.texto },
   frase: { fontFamily: FONTE.texto, fontSize: 12, color: COR.mudo, marginTop: 1 },
   pilula: { height: 32, borderRadius: RAIO.pilula, backgroundColor: COR.superficie, borderWidth: 1, borderColor: COR.borda, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
