@@ -70,6 +70,9 @@ export default function Player() {
   const [fala, setFala] = useState('');
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
+  const [ignorados, setIgnorados] = useState<string[]>([]); // trechos de pular que o usuário dispensou (✕) neste episódio
+  const [avisoPulo, setAvisoPulo] = useState<string>('');
+  const avisoPuloT = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [marcas, setMarcas] = useState<Marcas | null>(null); // abertura/resumo/créditos do episódio (TheIntroDB)
   const trilhasLogadas = useRef('');
   const prontoUrl = useRef(''); // vídeo que já abriu (readyToPlay) nesta faixa
@@ -253,7 +256,7 @@ export default function Player() {
       guardarRecenteG(lista, rec);
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
     })();
-    setMarcas(null);
+    setMarcas(null); setIgnorados([]); setAvisoPulo('');
     setLegExt(null); setGuardada(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; pontos.current = []; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
@@ -437,7 +440,24 @@ export default function Player() {
     tentar(0);
     return () => { vivo = false; clearTimeout(t); };
   }, [faixa, durOk]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pulo = !pip && !painel ? pularAgora(marcas, pos) : null;
+  const pulo0 = !pip && !painel ? pularAgora(marcas, pos) : null;
+  const pulo = pulo0 && !ignorados.includes(pulo0.tipo) ? pulo0 : null;
+  const epTxt = () => `${faixa?.titulo || ''} ${faixa?.sub || ''}`;
+  const fazerPulo = () => {
+    if (!pulo) return;
+    logInfo('abertura', `Pulou ${pulo.tipo} de ${Math.round(pos)} s para ${Math.round(pulo.ate)} s: ${epTxt()}`);
+    player.currentTime = pulo.ate; setPos(pulo.ate);
+  };
+  const ignorarPulo = () => {
+    if (!pulo) return;
+    const t = pulo.tipo === 'resumo' ? marcas?.recap : marcas?.intro;
+    logAviso('abertura', `Marca errada? Usuário dispensou "${pulo.tipo}" em ${Math.round(pos)} s (marca ${t ? `${t[0]}–${t[1]} s` : '?'}): ${epTxt()}`);
+    setIgnorados((l) => [...l, pulo.tipo]);
+    setAvisoPulo(pulo.tipo);
+    clearTimeout(avisoPuloT.current); avisoPuloT.current = setTimeout(() => setAvisoPulo(''), 4000);
+  };
+  const desfazerIgnorar = () => { setIgnorados((l) => l.filter((x) => x !== avisoPulo)); setAvisoPulo(''); clearTimeout(avisoPuloT.current); };
+  useEffect(() => () => clearTimeout(avisoPuloT.current), []);
 
   legExtRef.current = !!legExt;
   // fala da legenda da internet no tempo do vídeo (5x por segundo)
@@ -774,7 +794,7 @@ export default function Player() {
   };
   const alternarMudo = () => definirVolume(volApp.mudo && volApp.v === 0 ? 0.5 : volApp.v, !volApp.mudo);
   const atalhos = useRef<any>({});
-  atalhos.current = { mudarVolume, alternarMudo, trocarCanal, abrirJanelinha, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  atalhos.current = { mudarVolume, alternarMudo, trocarCanal, abrirJanelinha, temPulo: !!pulo, fazerPulo, ignorarPulo, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     let ultMov = 0;
@@ -792,6 +812,8 @@ export default function Player() {
       else if (k === 'n' || k === 'N') a.abrirProx();
       else if (k === 'i' || k === 'I') a.alternarDiag();
       else if ((k === 'p' || k === 'P') && ehPC) a.abrirJanelinha();
+      else if ((k === 's' || k === 'S') && a.temPulo) { e.preventDefault(); a.fazerPulo(); }
+      else if (k === 'Escape' && a.temPulo && !c.painel) { e.preventDefault(); a.ignorarPulo(); }
       else if (k === 'Escape') { e.preventDefault(); if (c.painel) c.setPainel(''); else if (c.telaCheia) c.alternarTelaCheia(); else c.sair(); }
     };
     const mover = () => { const t = Date.now(); if (t - ultMov > 250) { ultMov = t; if (!ult.current.travado) ult.current.mostrarUi(); } };
@@ -1021,10 +1043,23 @@ export default function Player() {
       ) : null}
 
       {pulo ? (
-        <Pressable onPress={() => { logInfo('abertura', `Pulou ${pulo.tipo} de ${Math.round(pos)} s para ${Math.round(pulo.ate)} s: ${faixa?.titulo || ''} ${faixa?.sub || ''}`); player.currentTime = pulo.ate; setPos(pulo.ate); }} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
-          <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
-          <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
-        </Pressable>
+        <View style={[s.pularAb, ui && { bottom: 96 }]}>
+          <Pressable onPress={fazerPulo} style={s.pularAbBtn} testID="pular-abertura">
+            <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
+            <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
+            {ehPC ? <Text style={s.pularAbTecla}>S</Text> : null}
+          </Pressable>
+          <View style={s.pularAbDiv} />
+          <Pressable onPress={ignorarPulo} hitSlop={{ top: 8, bottom: 8, right: 8 }} style={s.pularAbX} accessibilityLabel="Ignorar (marca errada)" testID="ignorar-abertura">
+            <Ionicons name="close" size={15} color="rgba(11,11,12,0.45)" />
+          </Pressable>
+        </View>
+      ) : null}
+      {avisoPulo && !pip ? (
+        <View style={[s.avisoPulo, ui && { bottom: 96 }]}>
+          <Text style={s.avisoPuloTxt}>{avisoPulo === 'resumo' ? 'Pular resumo' : 'Pular abertura'} oculto neste episódio</Text>
+          <Pressable onPress={desfazerIgnorar} hitSlop={8}><Text style={s.avisoPuloBtn}>Desfazer</Text></Pressable>
+        </View>
       ) : null}
       {cardProx === 'mostrar' && prox && !painel && !pip ? (
         <View style={s.card}>
@@ -1306,7 +1341,14 @@ function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => 
 }
 
 const s = StyleSheet.create({
-  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.95)' },
+  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, flexDirection: 'row', alignItems: 'stretch', backgroundColor: 'rgba(255,255,255,0.95)', overflow: 'hidden' },
+  pularAbBtn: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 14, paddingRight: 12 },
+  pularAbTecla: { fontFamily: FONTE.texto, fontSize: 11, color: 'rgba(11,11,12,0.4)', marginLeft: 2 },
+  pularAbDiv: { width: StyleSheet.hairlineWidth * 2, backgroundColor: 'rgba(0,0,0,0.15)', marginVertical: 0 },
+  pularAbX: { width: 34, alignItems: 'center', justifyContent: 'center' },
+  avisoPulo: { position: 'absolute', right: 22, bottom: 24, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12, backgroundColor: 'rgba(20,20,24,0.92)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.35)' },
+  avisoPuloTxt: { fontFamily: FONTE.texto, fontSize: 12.5, color: '#EEE' },
+  avisoPuloBtn: { fontFamily: FONTE.textoForte, fontSize: 12.5, color: COR.roxoClaro },
   pularAbTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   tela: { flex: 1, backgroundColor: '#000' },
   icones: { flexDirection: 'row', alignItems: 'center', gap: 8 },

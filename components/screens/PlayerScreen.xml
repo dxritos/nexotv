@@ -75,6 +75,19 @@
     </Group>
     <Timer id="fbTimer" duration="0.9" repeat="false"/>
 
+    <!-- Botão "Pular abertura/resumo" (TheIntroDB, pelo site) com ✕ para ignorar quando a marca vier errada -->
+    <Group id="skipIntro" translation="[1520,712]" visible="false">
+      <Poster uri="pkg:/images/btn_on_340.png" width="340" height="76"/>
+      <Label id="skipLbl" width="276" height="76" horizAlign="center" vertAlign="center" text="Pular abertura" color="0x0B0B0CFF">
+        <Font role="font" uri="pkg:/fonts/Poppins-SemiBold.ttf" size="24"/>
+      </Label>
+      <Rectangle translation="[276,18]" width="2" height="40" color="0x0B0B0C26"/>
+      <Poster id="skipXOn" translation="[276,0]" uri="pkg:/images/skip_x_on.png" width="64" height="76" visible="false"/>
+      <Label id="skipX" translation="[278,0]" width="62" height="76" horizAlign="center" vertAlign="center" text="×" color="0x0B0B0C73">
+        <Font role="font" uri="pkg:/fonts/Inter-Regular.otf" size="36"/>
+      </Label>
+    </Group>
+
     <!-- Card flutuante "Próximo episódio" (créditos) -->
     <Group id="upNext" translation="[1268,540]" visible="false">
       <Poster uri="pkg:/images/upnext_bg.png" width="600" height="250"/>

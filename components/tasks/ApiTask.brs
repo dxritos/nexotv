@@ -41,6 +41,19 @@ sub ExecRequest()
         res.ok = (m.lastCode = 200)
         if not res.ok then res.error = "Falha ao enviar backup (" + m.lastCode.ToStr() + ")"
 
+    else if req.cmd = "abertura"
+        ' abertura/resumo/créditos do episódio (TheIntroDB, guardado no site)
+        ut = CreateObject("roUrlTransfer")
+        txt = HttpGet(ApiBase() + "/api/abertura?mac=" + ut.Escape(req.mac) + "&key=" + req.key + "&title=" + ut.Escape(req.title) + "&s=" + ut.Escape(req.s) + "&e=" + ut.Escape(req.e) + "&dur=" + S(req.dur), 15000)
+        j = invalid
+        if txt <> invalid and m.lastCode = 200 then j = ParseJson(txt)
+        if type(j) = "roAssociativeArray"
+            res.ok = true
+            res.data = j
+        else
+            res.error = "site respondeu " + S(m.lastCode)
+        end if
+
     else if req.cmd = "meta"
         ut = CreateObject("roUrlTransfer")
         extra = ""
