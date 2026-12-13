@@ -5,17 +5,16 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, BackHandler, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Sinopse from '@/components/Sinopse';
-import MenuEpisodio, { type AlvoMenu } from '@/components/MenuEpisodio';
 import Trailer from '@/components/Trailer';
 import { garantirPermissao } from '@/lib/lembretes';
-import { chaveEp, chaveSerie, definirVistosG, posicoesG, recentesG, restaurarPosicoesG, salvarPosicaoG, vistosG } from '@/lib/historico';
-import { baixar, pct, useDownload } from '@/lib/downloads';
+import { chaveEp, chaveSerie, definirVistosG, posicoesG, recentesG, restaurarPosicoesG, vistosG } from '@/lib/historico';
+import { baixar, pct, removerVarios, useDownload, useDownloads } from '@/lib/downloads';
 import type { Faixa } from '@/lib/fila';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Carregando, Vazio, Vinheta } from '@/components/ui';
-import { alternarDepois, alternarFavorito, definirVistos, depois, ehFavorito, favoritos, guardarPosicao, naListaDepois, posicoes, restaurarPosicoes, vistos, type Item, type Posicao } from '@/lib/armazem';
+import { alternarDepois, alternarFavorito, definirVistos, depois, ehFavorito, favoritos, naListaDepois, posicoes, restaurarPosicoes, vistos, type Item, type Posicao } from '@/lib/armazem';
 import { useApp } from '@/lib/contexto';
 import { tocar } from '@/lib/fila';
 import { duracao, imgLeve, nota, restam } from '@/lib/formato';
@@ -49,7 +48,9 @@ export default function Serie() {
   const [verTrailer, setVerTrailer] = useState(false);
   const [completados, setCompletados] = useState<Record<string, true>>({});
   const [gaveta, setGaveta] = useState(false);
-  const [menu, setMenu] = useState<AlvoMenu | null>(null);
+  // seleção: segurar um episódio (ou botão direito no notebook) liga; tocar nos outros marca/desmarca
+  const [sel, setSel] = useState<string[] | null>(null);
+  const { itens: dls, suportado } = useDownloads();
   const [aviso, setAviso] = useState<{ txt: string; desfazer?: () => void } | null>(null);
   const tAviso = useRef<any>(null);
   const infoRef = useRef<InfoSerie | null>(null);
@@ -131,19 +132,30 @@ export default function Serie() {
     await Promise.all([definirVistos(lista.id, urls, on), definirVistosG(chaves, on)]);
     await recarregar();
     const n = alvo.length;
-    avisar(on ? (n === 1 ? 'Marcado como assistido' : `${n} episódios marcados como assistidos`) : 'Marcado como não assistido', async () => {
+    avisar(on ? (n === 1 ? 'Marcado como assistido' : `${n} episódios marcados como assistidos`) : (n === 1 ? 'Marcado como não assistido' : `${n} episódios marcados como não assistidos`), async () => {
       await Promise.all([definirVistos(lista.id, urls, !on), definirVistosG(chaves, !on)]);
       if (on) await Promise.all([restaurarPosicoes(lista.id, antes), restaurarPosicoesG(antesG)]);
       setAviso(null); recarregar();
     });
   }
-  async function doInicio(idx: number) {
-    if (!lista || !info || !t) return;
-    const e = t.eps[idx];
-    await Promise.all([guardarPosicao(lista.id, e.url, 0, 0), salvarPosicaoG(chaveEp(p.nome, temp, e.num), 0, 0)]);
-    abrirEp(info, temp, idx);
+  useEffect(() => { setSel(null); }, [temp]);
+  useEffect(() => {
+    if (!sel) return;
+    const h = BackHandler.addEventListener('hardwareBackPress', () => { setSel(null); return true; });
+    return () => h.remove();
+  }, [sel]);
+  const alternarSel = (url: string) => setSel((l) => (l ? (l.includes(url) ? l.filter((x) => x !== url) : [...l, url]) : [url]));
+  const epsSel = t && sel ? t.eps.filter((e) => sel.includes(e.url)) : [];
+  const dlDe = (u: string) => dls.find((d) => d.url === u);
+  const selNaoVistos = epsSel.filter((e) => !vis[e.url]), selVistos = epsSel.filter((e) => vis[e.url]);
+  const selSemDl = epsSel.filter((e) => !dlDe(e.url)), selComDl = epsSel.filter((e) => dlDe(e.url));
+  function acaoSel(f: () => void) { f(); setSel(null); }
+  function apagarSel() {
+    const ids = selComDl.map((e) => dlDe(e.url)!.id);
+    const ir = () => acaoSel(() => { removerVarios(ids); avisar(ids.length === 1 ? 'Download apagado' : `${ids.length} downloads apagados`); });
+    if (Platform.OS === 'web') return ir();
+    Alert.alert(ids.length === 1 ? 'Apagar o download?' : `Apagar ${ids.length} downloads?`, 'Os arquivos saem do aparelho. Dá para baixar de novo depois.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Apagar', style: 'destructive', onPress: ir }]);
   }
-  const abrirMenu = (e: Episodio, idx: number, y: number) => setMenu({ ep: e, temp, idx, y });
   function baixarTemporada() {
     if (!lista || !t) return;
     const ir = () => baixar(t.eps.map((e) => faixaEp(temp, e)), lista.id);
@@ -211,10 +223,10 @@ export default function Serie() {
               <FlatList
                 data={t?.eps || []}
                 keyExtractor={(e) => e.id}
-                ListHeaderComponent={<Text style={s.epRot}>EPISÓDIOS{vistosNaTemp ? `  ·  ${vistosNaTemp} de ${t?.eps.length} assistidos` : ''}</Text>}
-                contentContainerStyle={{ paddingTop: 14, paddingBottom: 50, paddingRight: folgaD }}
-                extraData={vis}
-                renderItem={({ item: e, index }) => <CardEp ep={e} visto={!!vis[e.url]} pos={pos[e.url]} onPress={() => abrirEp(info, temp, index)} onMenu={(y) => abrirMenu(e, index, y)} />}
+                ListHeaderComponent={<Text style={s.epRot}>{sel ? 'TOQUE NOS EPISÓDIOS PARA SELECIONAR' : `EPISÓDIOS${vistosNaTemp ? `  ·  ${vistosNaTemp} de ${t?.eps.length} assistidos` : ''}`}</Text>}
+                contentContainerStyle={{ paddingTop: 14, paddingBottom: sel ? 90 : 50, paddingRight: folgaD }}
+                extraData={[vis, sel]}
+                renderItem={({ item: e, index }) => <CardEp ep={e} visto={!!vis[e.url]} pos={pos[e.url]} selecao={sel ? sel.includes(e.url) : null} onPress={() => (sel ? alternarSel(e.url) : abrirEp(info, temp, index))} onSegurar={() => alternarSel(e.url)} />}
               />
             )}
           <Vinheta altura={60} />
@@ -249,16 +261,20 @@ export default function Serie() {
           </Pressable>
         </Pressable>
       </Modal>
-      <MenuEpisodio alvo={menu} visto={!!(menu && vis[menu.ep.url])} pos={menu ? pos[menu.ep.url] : undefined}
-        anterioresAbertos={menu && t ? t.eps.slice(0, menu.idx).filter((e) => !vis[e.url]).length : 0}
-        onFechar={() => setMenu(null)}
-        acoes={{
-          continuar: () => { if (menu && info) abrirEp(info, menu.temp, menu.idx); },
-          doInicio: () => { if (menu) doInicio(menu.idx); },
-          marcar: (on) => { if (menu) marcarEps([menu.ep], on); },
-          marcarAte: () => { if (menu && t) marcarEps(t.eps.slice(0, menu.idx + 1), true); },
-          baixar: () => { if (menu && lista) { baixar([faixaEp(menu.temp, menu.ep)], lista.id); avisar('Episódio na fila de downloads'); } },
-        }} />
+      {sel ? (
+        <View style={s.barraSel} pointerEvents="box-none">
+          <View style={s.barraSelIn}>
+            <Pressable onPress={() => setSel(null)} hitSlop={8} style={s.selFechar} accessibilityLabel="Sair da seleção"><Ionicons name="close" size={18} color="#FFF" /></Pressable>
+            <Text style={s.selQtd}>{sel.length} {sel.length === 1 ? 'selecionado' : 'selecionados'}</Text>
+            <Pressable onPress={() => setSel(t && sel.length < t.eps.length ? t.eps.map((e) => e.url) : [])} style={s.selBtn}><Text style={s.selBtnTxt}>{t && sel.length < t.eps.length ? 'Todos' : 'Nenhum'}</Text></Pressable>
+            <View style={{ flex: 1 }} />
+            {selNaoVistos.length ? <Pressable onPress={() => acaoSel(() => marcarEps(selNaoVistos, true))} style={s.selBtn}><Ionicons name="checkmark" size={15} color="#FFF" /><Text style={s.selBtnTxt}>Assistido</Text></Pressable> : null}
+            {selVistos.length ? <Pressable onPress={() => acaoSel(() => marcarEps(selVistos, false))} style={s.selBtn}><Ionicons name="eye-off-outline" size={15} color="#FFF" /><Text style={s.selBtnTxt}>Não assistido</Text></Pressable> : null}
+            {suportado && selSemDl.length && lista ? <Pressable onPress={() => acaoSel(() => { baixar(selSemDl.map((e) => faixaEp(temp, e)), lista.id); avisar(selSemDl.length === 1 ? 'Episódio na fila de downloads' : `${selSemDl.length} episódios na fila de downloads`); })} style={s.selBtn}><Ionicons name="arrow-down" size={15} color="#FFF" /><Text style={s.selBtnTxt}>Baixar</Text></Pressable> : null}
+            {suportado && selComDl.length ? <Pressable onPress={apagarSel} style={s.selBtn}><Ionicons name="trash-outline" size={15} color="#FF8B8F" /><Text style={[s.selBtnTxt, { color: '#FF8B8F' }]}>Apagar download</Text></Pressable> : null}
+          </View>
+        </View>
+      ) : null}
       {aviso ? (
         <View style={s.aviso} pointerEvents="box-none">
           <View style={s.avisoIn}>
@@ -273,23 +289,24 @@ export default function Serie() {
   );
 }
 
-function CardEp({ ep, visto, pos, onPress, onMenu }: { ep: Episodio; visto: boolean; pos?: Posicao; onPress: () => void; onMenu: (y: number) => void }) {
+function CardEp({ ep, visto, pos, selecao, onPress, onSegurar }: { ep: Episodio; visto: boolean; pos?: Posicao; selecao: boolean | null; onPress: () => void; onSegurar: () => void }) {
   const começado = !visto && pos && pos.pos > 0 && pos.dur > 0;
   const { d } = useDownload(ep.url);
   const dl = !d ? '' : d.estado === 'pronto' ? 'Baixado' : d.estado === 'baixando' ? `Baixando ${pct(d)}%` : d.estado === 'fila' ? 'Na fila para baixar' : d.estado === 'pausado' ? 'Download pausado' : 'Download falhou';
-  // notebook: botão direito abre o mesmo menu do "segurar"
-  const direito = Platform.OS === 'web' ? { onContextMenu: (ev: any) => { ev.preventDefault?.(); onMenu(ev.nativeEvent?.pageY ?? ev.pageY ?? 100); } } : {};
+  // notebook: botão direito faz o mesmo que "segurar" (começa a seleção)
+  const direito = Platform.OS === 'web' ? { onContextMenu: (ev: any) => { ev.preventDefault?.(); onSegurar(); } } : {};
   return (
-    <Pressable onPress={onPress} onLongPress={(ev) => onMenu(ev.nativeEvent.pageY)} delayLongPress={380} {...(direito as any)}
-      style={({ pressed }) => [s.ep, pressed && { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
+    <Pressable onPress={onPress} onLongPress={onSegurar} delayLongPress={380} {...(direito as any)}
+      style={({ pressed }) => [s.ep, selecao && { backgroundColor: 'rgba(124,92,255,0.14)' }, pressed && { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
       <View style={s.thumb}>
-        {ep.img ? <Image source={imgLeve(ep.img, 'cena')} style={[StyleSheet.absoluteFill, visto && { opacity: 0.5 }]} contentFit="cover" recyclingKey={ep.img} /> : <Ionicons name="play" size={22} color={COR.apagado} />}
-        {visto ? <View style={s.vistoSelo}><Ionicons name="checkmark" size={11} color="#FFF" /></View> : null}
+        {ep.img ? <Image source={imgLeve(ep.img, 'cena')} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={ep.img} /> : <Ionicons name="play" size={22} color={COR.apagado} />}
+        {visto ? <View style={s.vistoMask}><Text style={s.vistoTxt}>Assistido</Text></View> : null}
+        {selecao !== null ? <View style={[s.caixa, selecao && s.caixaOn]}>{selecao ? <Ionicons name="checkmark" size={13} color="#FFF" /> : null}</View> : null}
         {começado ? <View style={s.trilho}><View style={[s.barra, { width: `${(pos!.pos / pos!.dur) * 100}%` }]} /></View> : null}
       </View>
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-          <Text style={[s.epTit, visto && { color: COR.texto2 }]} numberOfLines={2}>{ep.num}. {ep.nome}</Text>
+          <Text style={[s.epTit, visto && { color: COR.mudo }]} numberOfLines={2}>{ep.num}. {ep.nome}</Text>
           {começado ? <Text style={s.epDur}>{restam(pos!.pos, pos!.dur)}</Text> : ep.dur ? <Text style={s.epDur}>{duracao(ep.dur)}</Text> : null}
         </View>
         {ep.sinopse ? <Text style={[s.epSin, visto && { color: COR.apagado }]} numberOfLines={2}>{ep.sinopse}</Text> : null}
@@ -353,7 +370,16 @@ const s = StyleSheet.create({
   epRot: { fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado, letterSpacing: 0.6, marginBottom: 6, marginLeft: 8 },
   ep: { flexDirection: 'row', gap: 12, padding: 7, borderRadius: 12 },
   thumb: { width: 118, height: 66, borderRadius: 10, overflow: 'hidden', backgroundColor: COR.superficie2, alignItems: 'center', justifyContent: 'center' },
-  vistoSelo: { position: 'absolute', right: 5, bottom: 5, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(8,9,13,0.75)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' },
+  vistoMask: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
+  vistoTxt: { fontFamily: FONTE.titulo, color: '#FFF', fontSize: 11 },
+  caixa: { position: 'absolute', right: 5, bottom: 5, width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(8,9,13,0.6)', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.85)', alignItems: 'center', justifyContent: 'center' },
+  caixaOn: { backgroundColor: COR.roxo, borderColor: COR.roxo },
+  barraSel: { position: 'absolute', left: 0, right: 0, bottom: 14, alignItems: 'center' },
+  barraSelIn: { flexDirection: 'row', alignItems: 'center', gap: 6, width: '94%', maxWidth: 900, height: 48, paddingHorizontal: 8, borderRadius: 14, backgroundColor: '#161924', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, elevation: 12 },
+  selFechar: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  selQtd: { fontFamily: FONTE.titulo, fontSize: 13, color: '#FFF', marginRight: 4 },
+  selBtn: { height: 34, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.08)' },
+  selBtnTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
   dl: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
   dlTxt: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
   aviso: { position: 'absolute', left: 0, right: 0, bottom: 18, alignItems: 'center' },
