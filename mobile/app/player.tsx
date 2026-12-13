@@ -120,7 +120,9 @@ export default function Player() {
 
   // fonte inicial fixa: o mesmo player troca de vídeo com replace (não recria a cada canal/episódio)
   // PC + .m3u8: começa vazio e o hls.js liga no <video> logo depois (ver carregar)
-  const [fonte0] = useState(() => { const f = atual(); return f && usaHlsJs(f.url) && !arquivoDe(f.url) ? null : fonte(f); });
+  // filme/episódio da internet também começa vazio: o 1º vídeo passa por carregar(), que tira a impressão digital antes de abrir
+  const vaiPorCarregar = (f?: Faixa | null) => !!f && !arquivoDe(f.url) && (usaHlsJs(f.url) || f.tipo !== 'live');
+  const [fonte0] = useState(() => { const f = atual(); return vaiPorCarregar(f) ? null : fonte(f); });
   const hls = useRef(controleHls()).current;
   const iniciado = useRef(false);
   const brilho = useRef(0.5);
@@ -271,7 +273,7 @@ export default function Player() {
     if (arquivoDe(faixa.url)) soltarTela();
     else { const fx = faixa; pegarTela(lista, [fx.titulo, fx.sub].filter(Boolean).join(' · ')).then((m) => { if (m && atual()?.url === fx.url && !saindo.current) negarTela(m); }); }
     if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv('Ajustes: sempre no player completo'); return; }
-    if (iniciado.current || (usaHlsJs(faixa.url) && !arquivoDe(faixa.url))) carregar(faixa);
+    if (iniciado.current || vaiPorCarregar(faixa)) carregar(faixa);
     iniciado.current = true;
     mostrarUi();
   }, [faixa?.url, lista]); // eslint-disable-line react-hooks/exhaustive-deps
