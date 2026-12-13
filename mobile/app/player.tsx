@@ -1078,8 +1078,10 @@ export default function Player() {
 
 
       {painel === 'legendas' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <View style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]} onStartShouldSetResponder={() => true}>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]}>
             <View style={s.lgTopo}>
               <Text style={s.painelTit}>Legendas</Text>
               <Pressable onPress={() => setPainel('')} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={18} color="#FFF" /></Pressable>
@@ -1173,8 +1175,13 @@ export default function Player() {
                   {busca.itens.map((o) => (
                     <Pressable key={o.id} onPress={() => usarLegenda(o)} disabled={!!busca.baixando} style={[s.legOp, legExt?.id === o.id && { borderColor: COR.roxo }]}>
                       <View style={{ flex: 1 }}>
+                        <View style={s.legChips}>
+                          <Text style={[s.legChip, o.lang === 'pt-BR' ? s.legChipBr : null]}>{o.lang === 'pt-BR' ? 'PT-BR' : 'PT'}</Text>
+                          <Text style={s.legChip}>{o.id.startsWith('os:') ? 'OpenSubtitles' : 'SubDL'}</Text>
+                          {o.exato ? <Text style={[s.legChip, s.legChipBr]}>Feita para este arquivo</Text> : null}
+                          {o.pacote ? <Text style={s.legChip}>Temporada completa</Text> : null}
+                        </View>
                         <Text style={s.legOpTxt} numberOfLines={2}>{o.nome}</Text>
-                        <Text style={s.legOpSub}>{o.lang === 'pt-BR' ? 'Português (Brasil)' : 'Português'}{o.pacote ? ' · temporada completa' : ''}</Text>
                       </View>
                       {busca.baixando === o.id ? <ActivityIndicator color="#FFF" size="small" /> : legExt?.id === o.id ? <Ionicons name="checkmark" size={16} color="#FFF" /> : null}
                     </Pressable>
@@ -1189,26 +1196,30 @@ export default function Player() {
               )}
             </ScrollView>
           </View>
-        </Pressable>
+        </View>
       ) : null}
 
       {painel === 'vel' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <View style={[s.painel, { right: 0, width: 260 }]} onStartShouldSetResponder={() => true}>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, { right: 0, width: 260 }]}>
             <Text style={s.painelTit}>Velocidade</Text>
             <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: 30 }}>
               {VELS.map((n) => <Opcao key={n} txt={n === 1 ? 'Normal' : `${String(n).replace('.', ',')}×`} on={vel === n} onPress={() => escolherVel(n)} />)}
             </ScrollView>
           </View>
-        </Pressable>
+        </View>
       ) : null}
       {painel === 'sinc' && legExt ? (
         <JanelaSinc player={player} cues={legExt.cues} pts={pontos.current} atraso={atraso} escala={escala} largura={Math.min(640, larg - 32)} linhas={alt < 480 ? 3 : 5} onEscolher={sincronizarCom} onFechar={() => setPainel('legendas')} />
       ) : null}
 
       {painel === 'lista' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <View style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]} onStartShouldSetResponder={() => true}>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]}>
             <Text style={s.painelRot}>{live ? `${(faixa?.sub || 'CANAIS').toUpperCase()} · ${todas().length}` : `TEMPORADA ${faixa?.temporada} · ${todas().length} EPISÓDIOS`}</Text>
             <FlatList
               data={todas()}
@@ -1247,7 +1258,7 @@ export default function Player() {
               }}
             />
           </View>
-        </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -1456,8 +1467,10 @@ const s = StyleSheet.create({
   buscarBtn: { height: 40, borderRadius: 11, marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: COR.roxo },
   buscarTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
   legOp: { minHeight: 48, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: 'transparent' },
+  legChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 4 },
+  legChip: { fontFamily: FONTE.textoForte, fontSize: 10, color: '#D6D9E2', backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
+  legChipBr: { color: '#FFF', backgroundColor: COR.roxo },
   legOpTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
-  legOpSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
   falaLinha: { height: 52, marginBottom: 6, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2 },
   falaTempo: { width: 44, fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado },
   falaTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },

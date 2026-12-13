@@ -9,7 +9,7 @@ import { cleanTitle, tmdbId } from './meta.js';
 
 const API = 'https://api.subdl.com/api/v1/subtitles';
 const DL = 'https://dl.subdl.com';
-const LANGS = 'BR_PT,PT';
+const LANGS = 'BR_PT'; // só português do Brasil
 const BUSCA_TTL = 3 * 86400;
 const ARQ_TTL = 30 * 86400;
 
@@ -43,13 +43,13 @@ async function porHash(env, hash, ctx) {
   if (c) { try { return await c.json(); } catch { /* refaz */ } }
   let out = { itens: [], info: '' };
   try {
-    const u = `${OS}/subtitles?${new URLSearchParams({ moviehash: hash, languages: 'pt-br,pt-pt' })}`;
+    const u = `${OS}/subtitles?${new URLSearchParams({ moviehash: hash, languages: 'pt-br' })}`;
     const r = await fetch(u, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
     if (!r.ok) return { itens: [], info: `OpenSubtitles respondeu ${r.status}` }; // erro: não guarda
     const j = await r.json();
     const lista = (Array.isArray(j?.data) ? j.data : []).filter((x) => x?.attributes?.moviehash_match && x.attributes.files?.[0]?.file_id);
     out = {
-      itens: lista.slice(0, 4).map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: `Feita para este arquivo · ${String(x.attributes.release || x.attributes.files[0].file_name || '').slice(0, 90)}`, lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', exato: true })),
+      itens: lista.slice(0, 4).map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100), lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', exato: true })),
       info: lista.length ? '' : (Array.isArray(j?.data) && j.data.length ? `${j.data.length} legenda(s) parecida(s), nenhuma deste arquivo` : 'OpenSubtitles não conhece este arquivo'),
     };
   } catch { return { itens: [], info: 'OpenSubtitles não respondeu' }; }
@@ -60,7 +60,7 @@ async function osPorEpisodio(env, type, tmdb, s, e) {
   if (!env.OPENSUBTITLES_KEY || !tmdb) return { itens: [], info: '' };
   const q = type === 'tv' ? { parent_tmdb_id: String(tmdb), ...(s ? { season_number: String(s) } : {}), ...(e ? { episode_number: String(e) } : {}) } : { tmdb_id: String(tmdb) };
   try {
-    const r = await fetch(`${OS}/subtitles?${new URLSearchParams({ ...q, languages: 'pt-br,pt-pt' })}`, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${OS}/subtitles?${new URLSearchParams({ ...q, languages: 'pt-br' })}`, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
     if (!r.ok) return { itens: [], info: `OpenSubtitles: ${r.status}` };
     const j = await r.json();
     const vistos = new Set();
@@ -68,7 +68,7 @@ async function osPorEpisodio(env, type, tmdb, s, e) {
       .filter((x) => x?.attributes?.files?.[0]?.file_id)
       // série: só o episódio certo (a API às vezes devolve outros da temporada)
       .filter((x) => type !== 'tv' || !e || !x.attributes.feature_details?.episode_number || Number(x.attributes.feature_details.episode_number) === e)
-      .map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: `OpenSubtitles · ${String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100)}`, lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', baixados: Number(x.attributes.download_count) || 0 }))
+      .map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100), lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', baixados: Number(x.attributes.download_count) || 0 }))
       .filter((x) => (vistos.has(x.id) ? false : vistos.add(x.id)))
       .sort((a, b) => (a.lang === b.lang ? b.baixados - a.baixados : a.lang === 'pt-BR' ? -1 : 1))
       .slice(0, 6)
@@ -127,7 +127,7 @@ const semCache = (r) => { const h = new Headers(r.headers); h.set('cache-control
 async function buscar(env, type, titulo, s, e, ctx) {
   const { title, year } = cleanTitle(titulo);
   if (title.length < 2) return fail('Título inválido.');
-  const k = `b4|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
+  const k = `b5|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
   const c = await doCache(k);
   if (c) return semCache(c);
 
@@ -167,7 +167,8 @@ async function buscar(env, type, titulo, s, e, ctx) {
   return resp;
 }
 
-const ehPt = (x) => /portug|^pt|br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x.language || ''}`);
+// só português do Brasil (o de Portugal ficava de fora do pedido do usuário)
+const ehPt = (x) => /br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x.language || ''}`);
 function filtrar(lista, type, e) {
   const vistos = new Set();
   return (Array.isArray(lista) ? lista : [])
