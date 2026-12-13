@@ -526,7 +526,8 @@ export default function Player() {
         }
       } catch { /* segue com a escolha normal */ }
     }
-    const cands = r.itens.filter((o) => !o.exato).slice(0, 6);
+    // OpenSubtitles tem limite diário de downloads: no teste automático entram no máximo 2 dele (depois das do SubDL)
+    const cands = [...r.itens.filter((o) => !o.exato && !o.id.startsWith('os:')), ...r.itens.filter((o) => !o.exato && o.id.startsWith('os:')).slice(0, 2)].slice(0, 6);
     let melhor: { o: OpcaoLegenda; cues: Cue[]; nota: number; escala: number } | null = null;
     let feitos = 0;
     const testar = async (o: OpcaoLegenda) => {

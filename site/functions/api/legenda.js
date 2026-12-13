@@ -29,7 +29,8 @@ export async function onRequestGet({ request, env, ctx }) {
   if (!resp.ok && !exatas.length) return resp;
   let j = {};
   if (resp.ok) { try { j = await resp.clone().json(); } catch { /* segue só com as exatas */ } }
-  return json({ ...j, itens: [...exatas, ...(j.itens || [])], hashInfo: info || undefined });
+  const ex = new Set(exatas.map((x) => x.id));
+  return json({ ...j, itens: [...exatas, ...(j.itens || []).filter((x) => !ex.has(x.id))], hashInfo: info || undefined });
 }
 
 // ---------- OpenSubtitles pela impressão digital do arquivo ----------
@@ -55,6 +56,27 @@ async function porHash(env, hash, ctx) {
   guardar(ctx, k, json(out), out.itens.length ? BUSCA_TTL : 86400);
   return out;
 }
+async function osPorEpisodio(env, type, tmdb, s, e) {
+  if (!env.OPENSUBTITLES_KEY || !tmdb) return { itens: [], info: '' };
+  const q = type === 'tv' ? { parent_tmdb_id: String(tmdb), ...(s ? { season_number: String(s) } : {}), ...(e ? { episode_number: String(e) } : {}) } : { tmdb_id: String(tmdb) };
+  try {
+    const r = await fetch(`${OS}/subtitles?${new URLSearchParams({ ...q, languages: 'pt-br,pt-pt' })}`, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return { itens: [], info: `OpenSubtitles: ${r.status}` };
+    const j = await r.json();
+    const vistos = new Set();
+    const itens = (Array.isArray(j?.data) ? j.data : [])
+      .filter((x) => x?.attributes?.files?.[0]?.file_id)
+      // série: só o episódio certo (a API às vezes devolve outros da temporada)
+      .filter((x) => type !== 'tv' || !e || !x.attributes.feature_details?.episode_number || Number(x.attributes.feature_details.episode_number) === e)
+      .map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: `OpenSubtitles · ${String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100)}`, lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', baixados: Number(x.attributes.download_count) || 0 }))
+      .filter((x) => (vistos.has(x.id) ? false : vistos.add(x.id)))
+      .sort((a, b) => (a.lang === b.lang ? b.baixados - a.baixados : a.lang === 'pt-BR' ? -1 : 1))
+      .slice(0, 6)
+      .map(({ baixados, ...x }) => x);
+    return { itens, info: `OpenSubtitles: ${itens.length} leg` };
+  } catch { return { itens: [], info: 'OpenSubtitles: sem resposta' }; }
+}
+
 // token de login (cota maior de downloads); fica 12 h no cache
 async function osToken(env, ctx) {
   if (!env.OPENSUBTITLES_USER || !env.OPENSUBTITLES_PASS) return '';
@@ -105,7 +127,7 @@ const semCache = (r) => { const h = new Headers(r.headers); h.set('cache-control
 async function buscar(env, type, titulo, s, e, ctx) {
   const { title, year } = cleanTitle(titulo);
   if (title.length < 2) return fail('Título inválido.');
-  const k = `b3|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
+  const k = `b4|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
   const c = await doCache(k);
   if (c) return semCache(c);
 
@@ -134,6 +156,11 @@ async function buscar(env, type, titulo, s, e, ctx) {
     const ex = (Array.isArray(j?.subtitles) ? j.subtitles : []).find(ehPt);
     if (ex) diag.push('ex: ' + JSON.stringify({ lang: ex.lang, language: ex.language, season: ex.season, episode: ex.episode, from: ex.episode_from, end: ex.episode_end, full: ex.full_season }).slice(0, 220));
   }
+  // 2ª fonte: OpenSubtitles pelo episódio (mesma chave da impressão digital); entra depois das do SubDL
+  const os = await osPorEpisodio(env, type, tmdb, s, e);
+  if (os.info) diag.push(os.info);
+  const ids = new Set(itens.map((x) => x.id));
+  itens = [...itens, ...os.itens.filter((x) => !ids.has(x.id))];
   if (!itens.length && erroRede && diag.every((x) => x === 'sem resposta')) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
   const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ').replace(/api_key=[^&"\s]*/gi, 'api_key=***') });
   if (itens.length) guardar(ctx, k, resp, BUSCA_TTL); // resultado vazio não fica guardado
