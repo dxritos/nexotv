@@ -109,6 +109,17 @@ export async function marcarVisto(lista: number, url: string) {
   v[url] = 1;
   await gravar(k(lista, 'vistos'), v);
 }
+/** marca/desmarca vários de uma vez (menu do episódio); marcar também apaga o "onde parou" */
+export async function definirVistos(lista: number, urls: string[], on: boolean) {
+  const [v, mp] = await Promise.all([vistos(lista), posicoes(lista)]);
+  for (const u of urls) { if (on) { v[u] = 1; delete mp[u]; } else delete v[u]; }
+  await Promise.all([gravar(k(lista, 'vistos'), v), on ? gravar(k(lista, 'pos'), mp) : null]);
+}
+/** volta posições guardadas (desfazer) */
+export async function restaurarPosicoes(lista: number, pos: Record<string, Posicao>) {
+  const mp = await posicoes(lista);
+  await gravar(k(lista, 'pos'), { ...mp, ...pos });
+}
 
 // ---------- Cache do catálogo (6 h) ----------
 // Listas grandes (milhares de séries) passam de 2 MB: no Android isso não cabe no AsyncStorage

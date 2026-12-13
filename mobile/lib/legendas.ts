@@ -3,8 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { aparelho } from './armazem';
 import type { Faixa } from './fila';
 import { SITE } from './site';
+import { hashGuardado, tamanhoDoArquivo } from './hashArquivo';
+import { logInfo } from './log';
 
-export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean };
+export type OpcaoLegenda = { id: string; nome: string; lang: string; pacote?: boolean; exato?: boolean }; // exato: feita para este arquivo (impressão digital)
 export type Cue = [number, number, string];
 export type Escolha = { id: string; nome: string; atraso: number; escala?: number; v?: number; pts?: Ponto[]; off?: boolean }; // off: desligada, mas a sincronia fica guardada
 /** ponto de sincronia: fala c (tempo da legenda) ouvida no tempo v do vídeo */
@@ -22,8 +24,13 @@ async function get(caminho: string) {
 const params = (f: Faixa) => `type=${f.tipo === 'episode' ? 'tv' : 'movie'}&title=${encodeURIComponent(f.titulo)}&s=${encodeURIComponent(f.temporada || '')}&e=${encodeURIComponent(f.episodio || '')}`;
 
 export async function buscarLegendas(f: Faixa): Promise<{ itens: OpcaoLegenda[]; diag?: string }> {
-  const j = await get(params(f));
-  return { itens: j.itens || [], diag: j.diag };
+  const h = await hashGuardado(f.url).catch(() => '');
+  const t = h ? await tamanhoDoArquivo(f.url) : 0;
+  const j = await get(params(f) + (h ? `&hash=${h}&bytes=${t}` : ''));
+  const itens: OpcaoLegenda[] = j.itens || [];
+  const n = itens.filter((x) => x.exato).length;
+  logInfo('legenda', h ? (n ? `Impressão digital achou ${n} legenda(s) feita(s) para este arquivo` : `Impressão digital: nenhuma legenda feita para este arquivo${j.hashInfo ? ` (${j.hashInfo})` : ''}`) : 'Busca sem impressão digital (arquivo não informou o tamanho)', { titulo: f.titulo, ep: f.temporada ? `T${f.temporada}E${f.episodio}` : undefined });
+  return { itens, diag: j.diag };
 }
 export async function baixarLegenda(f: Faixa, id: string): Promise<Cue[]> {
   const j = await get(`baixar=${encodeURIComponent(id)}&formato=json&${params(f)}`);

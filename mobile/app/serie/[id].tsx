@@ -7,15 +7,15 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Sinopse from '@/components/Sinopse';
-import { IconeBaixar } from '@/components/BotaoBaixar';
+import MenuEpisodio, { type AlvoMenu } from '@/components/MenuEpisodio';
 import Trailer from '@/components/Trailer';
 import { garantirPermissao } from '@/lib/lembretes';
-import { chaveEp, chaveSerie, posicoesG, recentesG, vistosG } from '@/lib/historico';
-import { baixar } from '@/lib/downloads';
+import { chaveEp, chaveSerie, definirVistosG, posicoesG, recentesG, restaurarPosicoesG, salvarPosicaoG, vistosG } from '@/lib/historico';
+import { baixar, pct, useDownload } from '@/lib/downloads';
 import type { Faixa } from '@/lib/fila';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Carregando, Vazio, Vinheta } from '@/components/ui';
-import { alternarDepois, alternarFavorito, depois, ehFavorito, favoritos, naListaDepois, posicoes, vistos, type Item, type Posicao } from '@/lib/armazem';
+import { alternarDepois, alternarFavorito, definirVistos, depois, ehFavorito, favoritos, guardarPosicao, naListaDepois, posicoes, restaurarPosicoes, vistos, type Item, type Posicao } from '@/lib/armazem';
 import { useApp } from '@/lib/contexto';
 import { tocar } from '@/lib/fila';
 import { duracao, imgLeve, nota, restam } from '@/lib/formato';
@@ -49,6 +49,9 @@ export default function Serie() {
   const [verTrailer, setVerTrailer] = useState(false);
   const [completados, setCompletados] = useState<Record<string, true>>({});
   const [gaveta, setGaveta] = useState(false);
+  const [menu, setMenu] = useState<AlvoMenu | null>(null);
+  const [aviso, setAviso] = useState<{ txt: string; desfazer?: () => void } | null>(null);
+  const tAviso = useRef<any>(null);
   const infoRef = useRef<InfoSerie | null>(null);
   const jaTocou = useRef(false);
   const [ultEp, setUltEp] = useState<{ t?: string; e?: string }>({}); // último episódio assistido (de qualquer lista)
@@ -114,6 +117,33 @@ export default function Serie() {
     tocar(tp.eps.map((e) => faixaEp(num, e)), idx);
     router.push('/player');
   }
+  const recarregar = async () => { if (lista) { const { po, vi } = await progressoMesclado(lista.id, p.nome, infoRef.current); setPos(po); setVis(vi); } };
+  const avisar = (txt: string, desfazer?: () => void) => { clearTimeout(tAviso.current); setAviso({ txt, desfazer }); tAviso.current = setTimeout(() => setAviso(null), 5000); };
+  // marca/desmarca episódios desta temporada (nesta lista e no histórico geral); "Desfazer" volta como estava
+  async function marcarEps(eps: Episodio[], on: boolean) {
+    if (!lista) return;
+    const alvo = eps.filter((e) => !!vis[e.url] !== on);
+    if (!alvo.length) return;
+    const urls = alvo.map((e) => e.url), chaves = alvo.map((e) => chaveEp(p.nome, temp, e.num));
+    const [po, gp] = await Promise.all([posicoes(lista.id), posicoesG()]);
+    const antes = Object.fromEntries(urls.filter((u) => po[u]).map((u) => [u, po[u]]));
+    const antesG = Object.fromEntries(chaves.filter((c) => gp[c]).map((c) => [c, gp[c]]));
+    await Promise.all([definirVistos(lista.id, urls, on), definirVistosG(chaves, on)]);
+    await recarregar();
+    const n = alvo.length;
+    avisar(on ? (n === 1 ? 'Marcado como assistido' : `${n} episódios marcados como assistidos`) : 'Marcado como não assistido', async () => {
+      await Promise.all([definirVistos(lista.id, urls, !on), definirVistosG(chaves, !on)]);
+      if (on) await Promise.all([restaurarPosicoes(lista.id, antes), restaurarPosicoesG(antesG)]);
+      setAviso(null); recarregar();
+    });
+  }
+  async function doInicio(idx: number) {
+    if (!lista || !info || !t) return;
+    const e = t.eps[idx];
+    await Promise.all([guardarPosicao(lista.id, e.url, 0, 0), salvarPosicaoG(chaveEp(p.nome, temp, e.num), 0, 0)]);
+    abrirEp(info, temp, idx);
+  }
+  const abrirMenu = (e: Episodio, idx: number, y: number) => setMenu({ ep: e, temp, idx, y });
   function baixarTemporada() {
     if (!lista || !t) return;
     const ir = () => baixar(t.eps.map((e) => faixaEp(temp, e)), lista.id);
@@ -183,7 +213,8 @@ export default function Serie() {
                 keyExtractor={(e) => e.id}
                 ListHeaderComponent={<Text style={s.epRot}>EPISÓDIOS{vistosNaTemp ? `  ·  ${vistosNaTemp} de ${t?.eps.length} assistidos` : ''}</Text>}
                 contentContainerStyle={{ paddingTop: 14, paddingBottom: 50, paddingRight: folgaD }}
-                renderItem={({ item: e, index }) => <CardEp ep={e} visto={!!vis[e.url]} pos={pos[e.url]} onPress={() => abrirEp(info, temp, index)} baixar={lista ? <IconeBaixar lista={lista.id} faixa={faixaEp(temp, e)} onAssistir={() => abrirEp(info, temp, index)} /> : null} />}
+                extraData={vis}
+                renderItem={({ item: e, index }) => <CardEp ep={e} visto={!!vis[e.url]} pos={pos[e.url]} onPress={() => abrirEp(info, temp, index)} onMenu={(y) => abrirMenu(e, index, y)} />}
               />
             )}
           <Vinheta altura={60} />
@@ -218,29 +249,52 @@ export default function Serie() {
           </Pressable>
         </Pressable>
       </Modal>
+      <MenuEpisodio alvo={menu} visto={!!(menu && vis[menu.ep.url])} pos={menu ? pos[menu.ep.url] : undefined}
+        anterioresAbertos={menu && t ? t.eps.slice(0, menu.idx).filter((e) => !vis[e.url]).length : 0}
+        onFechar={() => setMenu(null)}
+        acoes={{
+          continuar: () => { if (menu && info) abrirEp(info, menu.temp, menu.idx); },
+          doInicio: () => { if (menu) doInicio(menu.idx); },
+          marcar: (on) => { if (menu) marcarEps([menu.ep], on); },
+          marcarAte: () => { if (menu && t) marcarEps(t.eps.slice(0, menu.idx + 1), true); },
+          baixar: () => { if (menu && lista) { baixar([faixaEp(menu.temp, menu.ep)], lista.id); avisar('Episódio na fila de downloads'); } },
+        }} />
+      {aviso ? (
+        <View style={s.aviso} pointerEvents="box-none">
+          <View style={s.avisoIn}>
+            <Ionicons name="checkmark" size={14} color="#0B0B0C" />
+            <Text style={s.avisoTxt}>{aviso.txt}</Text>
+            {aviso.desfazer ? <Pressable onPress={aviso.desfazer} hitSlop={10}><Text style={s.avisoBtn}>Desfazer</Text></Pressable> : null}
+          </View>
+        </View>
+      ) : null}
       <Trailer url={info?.trailer || tm.trailer} titulo={p.nome} aberto={verTrailer} onFechar={() => setVerTrailer(false)} />
     </View>
   );
 }
 
-function CardEp({ ep, visto, pos, onPress, baixar: btn }: { ep: Episodio; visto: boolean; pos?: Posicao; onPress: () => void; baixar?: React.ReactNode }) {
+function CardEp({ ep, visto, pos, onPress, onMenu }: { ep: Episodio; visto: boolean; pos?: Posicao; onPress: () => void; onMenu: (y: number) => void }) {
   const começado = !visto && pos && pos.pos > 0 && pos.dur > 0;
+  const { d } = useDownload(ep.url);
+  const dl = !d ? '' : d.estado === 'pronto' ? 'Baixado' : d.estado === 'baixando' ? `Baixando ${pct(d)}%` : d.estado === 'fila' ? 'Na fila para baixar' : d.estado === 'pausado' ? 'Download pausado' : 'Download falhou';
+  // notebook: botão direito abre o mesmo menu do "segurar"
+  const direito = Platform.OS === 'web' ? { onContextMenu: (ev: any) => { ev.preventDefault?.(); onMenu(ev.nativeEvent?.pageY ?? ev.pageY ?? 100); } } : {};
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.ep, pressed && { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
+    <Pressable onPress={onPress} onLongPress={(ev) => onMenu(ev.nativeEvent.pageY)} delayLongPress={380} {...(direito as any)}
+      style={({ pressed }) => [s.ep, pressed && { backgroundColor: 'rgba(255,255,255,0.06)' }]}>
       <View style={s.thumb}>
-        {ep.img ? <Image source={imgLeve(ep.img, 'cena')} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={ep.img} /> : <Ionicons name="play" size={22} color={COR.apagado} />}
-        {visto ? <View style={s.vistoMask}><Text style={s.vistoTxt}>Assistido</Text></View> : null}
+        {ep.img ? <Image source={imgLeve(ep.img, 'cena')} style={[StyleSheet.absoluteFill, visto && { opacity: 0.5 }]} contentFit="cover" recyclingKey={ep.img} /> : <Ionicons name="play" size={22} color={COR.apagado} />}
+        {visto ? <View style={s.vistoSelo}><Ionicons name="checkmark" size={11} color="#FFF" /></View> : null}
         {começado ? <View style={s.trilho}><View style={[s.barra, { width: `${(pos!.pos / pos!.dur) * 100}%` }]} /></View> : null}
       </View>
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-          <Text style={[s.epTit, visto && { color: COR.mudo }]} numberOfLines={2}>{ep.num}. {ep.nome}</Text>
-          {ep.dur ? <Text style={s.epDur}>{duracao(ep.dur)}</Text> : null}
+          <Text style={[s.epTit, visto && { color: COR.texto2 }]} numberOfLines={2}>{ep.num}. {ep.nome}</Text>
+          {começado ? <Text style={s.epDur}>{restam(pos!.pos, pos!.dur)}</Text> : ep.dur ? <Text style={s.epDur}>{duracao(ep.dur)}</Text> : null}
         </View>
-        {ep.sinopse ? <Text style={s.epSin} numberOfLines={2}>{ep.sinopse}</Text> : null}
-        {começado ? <Text style={s.epRestam}>{restam(pos!.pos, pos!.dur)}</Text> : null}
+        {ep.sinopse ? <Text style={[s.epSin, visto && { color: COR.apagado }]} numberOfLines={2}>{ep.sinopse}</Text> : null}
+        {dl ? <View style={s.dl}><Ionicons name={d?.estado === 'erro' ? 'alert-circle-outline' : 'arrow-down'} size={11} color={d?.estado === 'erro' ? '#FF8B8F' : COR.roxoClaro} /><Text style={[s.dlTxt, d?.estado === 'erro' && { color: '#FF8B8F' }]}>{dl}</Text></View> : null}
       </View>
-      {btn}
     </Pressable>
   );
 }
@@ -299,14 +353,18 @@ const s = StyleSheet.create({
   epRot: { fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado, letterSpacing: 0.6, marginBottom: 6, marginLeft: 8 },
   ep: { flexDirection: 'row', gap: 12, padding: 7, borderRadius: 12 },
   thumb: { width: 118, height: 66, borderRadius: 10, overflow: 'hidden', backgroundColor: COR.superficie2, alignItems: 'center', justifyContent: 'center' },
-  vistoMask: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
-  vistoTxt: { fontFamily: FONTE.titulo, color: '#FFF', fontSize: 11 },
-  trilho: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
-  barra: { height: 4, backgroundColor: COR.vermelho },
+  vistoSelo: { position: 'absolute', right: 5, bottom: 5, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(8,9,13,0.75)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' },
+  dl: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
+  dlTxt: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
+  aviso: { position: 'absolute', left: 0, right: 0, bottom: 18, alignItems: 'center' },
+  avisoIn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF', borderRadius: 999, paddingHorizontal: 14, height: 36 },
+  avisoTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#0B0B0C' },
+  avisoBtn: { fontFamily: FONTE.titulo, fontSize: 12, color: COR.roxo, marginLeft: 6 },
+  trilho: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.25)' },
+  barra: { height: 3, backgroundColor: COR.roxo },
   epTit: { flex: 1, fontFamily: FONTE.titulo, fontSize: 12.5, color: COR.texto, lineHeight: 17 },
   epDur: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
   epSin: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, lineHeight: 15, marginTop: 2 },
-  epRestam: { fontFamily: FONTE.titulo, fontSize: 10.5, color: '#FFF', marginTop: 2 },
   veu: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
   gaveta: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 300, backgroundColor: '#0F1118', borderTopRightRadius: 18, borderBottomRightRadius: 18, borderRightWidth: 1, borderRightColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 14, paddingTop: 18 },
   gavTit: { fontFamily: FONTE.titulo, fontSize: 16, color: '#FFF' },

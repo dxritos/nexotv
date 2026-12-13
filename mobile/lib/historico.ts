@@ -35,6 +35,12 @@ export async function salvarPosicaoG(chave: string, pos: number, dur: number) {
   await gravar('g_pos', m);
 }
 export async function marcarVistoG(chave: string) { const v = await vistosG(); if (!v[chave]) { v[chave] = 1; await gravar('g_vistos', v); } }
+export async function definirVistosG(chaves: string[], on: boolean) {
+  const [v, m] = await Promise.all([vistosG(), posicoesG()]);
+  for (const c of chaves) { if (on) { v[c] = 1; delete m[c]; } else delete v[c]; }
+  await Promise.all([gravar('g_vistos', v), on ? gravar('g_pos', m) : null]);
+}
+export async function restaurarPosicoesG(pos: Record<string, Posicao>) { await gravar('g_pos', { ...(await posicoesG()), ...pos }); }
 
 // ---------- "Continuar assistindo" de todas as listas ----------
 export type RecenteG = Recente & { base: string; origem: number; nomeLista: string };

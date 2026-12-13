@@ -30,7 +30,7 @@ function Janela({ mini }: { mini: NonNullable<Mini> }) {
   const [tocando, setTocando] = useState(true);
   const [falhou, setFalhou] = useState(false);
   // começa vazio e só conecta um instante depois: dá tempo do player grande soltar a conexão dele
-  const player = useVideoPlayer(null, (p) => { p.staysActiveInBackground = true; });
+  const player = useVideoPlayer(null, (p) => { p.staysActiveInBackground = true; p.preservesPitch = true; });
   useEffect(() => {
     if (!f) return;
     const t = setTimeout(() => { player.replace({ uri: arquivoDe(f.url) || f.url }); player.play(); }, 600);

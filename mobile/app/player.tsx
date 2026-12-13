@@ -33,6 +33,7 @@ import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
 import { logAviso, logErro, logInfo, semSenha } from '@/lib/log';
+import { hashDoArquivo } from '@/lib/hashArquivo';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -123,6 +124,7 @@ export default function Player() {
   const volSistema = useRef(0.5); // volume do celular (o mesmo dos botões laterais)
   const player = useVideoPlayer(fonte0, (p) => {
     p.staysActiveInBackground = true;      // som continua com a tela apagada / app minimizado
+    p.preservesPitch = true;               // 2× / 1,5×: só acelera, sem a voz ficar fina (no Android o padrão era mudar o tom)
     p.showNowPlayingNotification = true;   // controles na notificação e na tela de bloqueio
     p.play();
   });
@@ -150,7 +152,10 @@ export default function Player() {
     try { player.pause(); player.replace(null); } catch { /* ok */ }
     const v: any = videoDaTela();
     if (v) { try { v.removeAttribute('src'); v.load(); } catch { /* ok */ } }
-    setTimeout(() => {
+    setTimeout(async () => {
+      // 1ª vez neste vídeo: tira a "impressão digital" (2 pedaços de 64 KB) antes de abrir o vídeo,
+      // porque o servidor da lista só aceita 1 conexão (depois de abrir, o pedido brigaria com o vídeo)
+      if (f.tipo !== 'live' && !arquivoDe(f.url)) await hashDoArquivo(f.url).catch(() => '');
       if (saindo.current || atual()?.url !== f.url) return;
       player.replace(fonte(f)); player.play();
     }, 500);
@@ -487,7 +492,19 @@ export default function Player() {
     let r: { itens: OpcaoLegenda[]; diag?: string };
     try { r = await buscarLegendas(f); } catch (e: any) { return setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
     if (!r.itens.length) return setBusca({ st: 'ok', itens: [], diag: r.diag });
-    const cands = r.itens.slice(0, 6);
+    // legenda feita para este arquivo (achada pela impressão digital): já vem sincronizada, usa direto
+    const exata = r.itens.find((o) => o.exato);
+    if (exata) {
+      try {
+        const cues = await baixarLegenda(f, exata.id);
+        if (cues.length && atual()?.url === f.url) {
+          setBusca({ st: 'ok', itens: r.itens });
+          logInfo('legenda', `Usou a legenda feita para este arquivo: ${exata.nome}`);
+          return aplicarLegenda(f, exata, cues, 1);
+        }
+      } catch { /* segue com a escolha normal */ }
+    }
+    const cands = r.itens.filter((o) => !o.exato).slice(0, 6);
     let melhor: { o: OpcaoLegenda; cues: Cue[]; nota: number; escala: number } | null = null;
     let feitos = 0;
     const testar = async (o: OpcaoLegenda) => {
