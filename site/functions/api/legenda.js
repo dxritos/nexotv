@@ -49,7 +49,7 @@ async function porHash(env, hash, ctx) {
     const lista = (Array.isArray(j?.data) ? j.data : []).filter((x) => x?.attributes?.moviehash_match && x.attributes.files?.[0]?.file_id);
     out = {
       itens: lista.slice(0, 4).map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: `Feita para este arquivo · ${String(x.attributes.release || x.attributes.files[0].file_name || '').slice(0, 90)}`, lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', exato: true })),
-      info: lista.length ? '' : `nenhuma para este arquivo (${Array.isArray(j?.data) ? j.data.length : 0} parecida(s) pelo hash)`,
+      info: lista.length ? '' : (Array.isArray(j?.data) && j.data.length ? `${j.data.length} legenda(s) parecida(s), nenhuma deste arquivo` : 'OpenSubtitles não conhece este arquivo'),
     };
   } catch { return { itens: [], info: 'OpenSubtitles não respondeu' }; }
   guardar(ctx, k, json(out), out.itens.length ? BUSCA_TTL : 86400);
