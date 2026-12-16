@@ -121,7 +121,9 @@ export default function Player() {
   // fonte inicial fixa: o mesmo player troca de vídeo com replace (não recria a cada canal/episódio)
   // PC + .m3u8: começa vazio e o hls.js liga no <video> logo depois (ver carregar)
   // filme/episódio da internet também começa vazio: o 1º vídeo passa por carregar(), que tira a impressão digital antes de abrir
-  const vaiPorCarregar = (f?: Faixa | null) => !!f && !arquivoDe(f.url) && (usaHlsJs(f.url) || f.tipo !== 'live');
+  // (só no celular: no PC o navegador interno barra/demora o pedido direto ao servidor da lista e atrasava cada vídeo)
+  const tiraHash = (f: Faixa) => Platform.OS !== 'web' && f.tipo !== 'live' && !arquivoDe(f.url);
+  const vaiPorCarregar = (f?: Faixa | null) => !!f && !arquivoDe(f.url) && (usaHlsJs(f.url) || tiraHash(f));
   const [fonte0] = useState(() => { const f = atual(); return vaiPorCarregar(f) ? null : fonte(f); });
   const hls = useRef(controleHls()).current;
   const iniciado = useRef(false);
@@ -160,7 +162,7 @@ export default function Player() {
     setTimeout(async () => {
       // 1ª vez neste vídeo: tira a "impressão digital" (2 pedaços de 64 KB) antes de abrir o vídeo,
       // porque o servidor da lista só aceita 1 conexão (depois de abrir, o pedido brigaria com o vídeo)
-      if (f.tipo !== 'live' && !arquivoDe(f.url)) await hashDoArquivo(f.url).catch(() => '');
+      if (tiraHash(f)) await hashDoArquivo(f.url).catch(() => '');
       if (saindo.current || atual()?.url !== f.url) return;
       player.replace(fonte(f)); player.play();
     }, 500);
