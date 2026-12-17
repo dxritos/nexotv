@@ -17,6 +17,7 @@ sub init()
     m.global.addField("homeData", "assocarray", false)
     m.global.addField("resolveNow", "boolean", true)
     m.global.observeField("resolveNow", "RunHomeTask")
+    StartTelas()
     m.loginTimer = m.top.findNode("loginTimer")
     m.loginTimer.observeField("fire", "OnLoginTimeout")
     m.remTimer = CreateObject("roSGNode", "Timer")
@@ -553,4 +554,66 @@ end sub
 
 sub OnStatusSent(ev as Object)
     m.statusTask = invalid
+end sub
+
+' ---------- Telas simultâneas ----------
+' O provedor quase nunca informa as telas em uso: a TV pega uma vaga no site quando começa a tocar,
+' renova a cada 30 s e solta ao parar. Limite atingido: m.global.telaMsg avisa o player, que para.
+sub StartTelas()
+    m.global.addField("telaMsg", "string", true)
+    m.telaOn = false
+    m.telaT = ""
+    m.telaTimer = CreateObject("roSGNode", "Timer")
+    m.telaTimer.duration = 30
+    m.telaTimer.repeat = true
+    m.telaTimer.observeField("fire", "RenewTela")
+    m.top.appendChild(m.telaTimer)
+    m.global.observeField("nowPlaying", "OnNowPlayingTela")
+end sub
+
+sub OnNowPlayingTela()
+    np = m.global.nowPlaying
+    t = ""
+    if np <> invalid and np.t <> invalid then t = S(np.t)
+    if t <> ""
+        ' mesmo título (posição/pausa mudou): a vaga já é dele
+        if t = m.telaT then return
+        m.telaT = t
+        TelaReq("abrir")
+    else if m.telaT <> ""
+        m.telaT = ""
+        m.telaOn = false
+        m.telaTimer.control = "stop"
+        TelaReq("fechar")
+    end if
+end sub
+
+sub RenewTela()
+    if m.telaOn then TelaReq("manter")
+end sub
+
+sub TelaReq(op as String)
+    c = m.global.creds
+    pid = 0
+    if c <> invalid and c.id <> invalid then pid = Val(S(c.id))
+    if pid = 0 and op <> "fechar" then return
+    mac = GetDeviceMac()
+    m.telaTask = RunTask({ cmd: "tela", op: op, pid: pid, mac: mac, key: GetDeviceKey(), sid: "tv-" + mac.Replace(":", ""), t: m.telaT }, "OnTelaResp")
+end sub
+
+sub OnTelaResp(ev as Object)
+    r = ev.getData()
+    if type(r) <> "roAssociativeArray" or r.op = "fechar" or m.telaT = "" then return
+    if r.ok = true and r.data <> invalid and r.data.negado = true
+        m.telaOn = false
+        m.telaT = ""
+        m.telaTimer.control = "stop"
+        m.global.telaMsg = S(r.data.msg).Replace(". Pare", "." + Chr(10) + "Pare")
+        return
+    end if
+    ' liberado (ou site sem resposta: não bloqueia e tenta renovar depois)
+    if not m.telaOn
+        m.telaOn = true
+        m.telaTimer.control = "start"
+    end if
 end sub

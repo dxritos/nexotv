@@ -14,23 +14,26 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { CHEIO } from '@/lib/pc';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, FlatList, PanResponder, ScrollView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Barra from '@/components/Barra';
-import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, type Prefs } from '@/lib/armazem';
-import { abrirMini, fecharMini } from '@/lib/mini';
-import { chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, salvarPosicaoG } from '@/lib/historico';
+import { alternarFavorito, ehFavorito, favoritos, gravarPrefs, guardarPosicao, guardarRecente, lerPrefs, marcarVisto, posicoes, removerRecente, type Prefs } from '@/lib/armazem';
+import { abrirMini, fecharMini, miniAtual } from '@/lib/mini';
+import { chaveBase, chaveFaixa, guardarRecenteG, marcarVistoG, posicoesG, removerRecenteG, salvarPosicaoG } from '@/lib/historico';
 import { useApp } from '@/lib/contexto';
 import { arquivoDe } from '@/lib/downloads';
 import { agoraEProximo, epgDe, hm } from '@/lib/epg';
 import { atual, avancar, indice, irPara, proxima, todas, type Faixa } from '@/lib/fila';
 import { status } from '@/lib/site';
 import { avisoLimite } from '@/lib/xtream';
-import { baixarLegenda, buscarLegendas, encaixe, escalaPorAncora, escolhaDe, falaEm, gravarEscolha, razaoMedida, type Cue, type OpcaoLegenda } from '@/lib/legendas';
+import { aoPerderTela, pegarTela, soltarTela } from '@/lib/telas';
+import { atrasoEm, baixarLegenda, velocidadeMedida, buscarLegendas, comToque, encaixe, escolhaDe, falaEm, gravarEscolha, tempoLegenda, type Cue, type Escolha, type OpcaoLegenda } from '@/lib/legendas';
 import { COR, FONTE, RAIO } from '@/lib/tema';
 import { duracao, imgLeve } from '@/lib/formato';
 import { marcasDo, pularAgora, type Marcas } from '@/lib/aberturas';
 import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
+import { logAviso, logErro, logInfo, semSenha } from '@/lib/log';
+import { hashDoArquivo } from '@/lib/hashArquivo';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -47,6 +50,8 @@ export default function Player() {
   const [faixa, setFaixa] = useState<Faixa | undefined>(atual());
   const [ui, setUi] = useState(true);
   const [carregando, setCarregando] = useState(true);
+  const carregandoRef = useRef(true);
+  carregandoRef.current = carregando;
   const [msg, setMsg] = useState('');
   const [tocando, setTocando] = useState(true);
   const [pos, setPos] = useState(0);
@@ -60,10 +65,21 @@ export default function Player() {
   const [atraso, setAtraso] = useState(0); // tempo do vídeo = escala × tempo da legenda + atraso
   const [escala, setEscala] = useState(1);
   const pontoSinc = useRef<{ c: number; v: number } | null>(null);
+  const [guardada, setGuardada] = useState<Escolha | null>(null); // legenda desligada: a sincronia fica guardada para religar
+  const pontos = useRef<[number, number][]>([]); // toques de sincronia desta legenda (guardados com a escolha)
   const [fala, setFala] = useState('');
   const [busca, setBusca] = useState<{ st: '' | 'buscando' | 'ok' | 'erro'; itens: OpcaoLegenda[]; erro?: string; baixando?: string; diag?: string; passo?: string }>({ st: '', itens: [] });
   const [cardProx, setCardProx] = useState<'' | 'mostrar' | 'fechado'>('');
+  const [ignorados, setIgnorados] = useState<string[]>([]); // trechos de pular que o usuário dispensou (✕) neste episódio
+  const [avisoPulo, setAvisoPulo] = useState<string>('');
+  const avisoPuloT = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [marcas, setMarcas] = useState<Marcas | null>(null); // abertura/resumo/créditos do episódio (TheIntroDB)
+  const trilhasLogadas = useRef('');
+  const prontoUrl = useRef(''); // vídeo que já abriu (readyToPlay) nesta faixa
+  const trocouEm = useRef(0);
+  const ultUrl = useRef('');
+  const parado = useRef({ p: -1, desde: 0 });
+  const pausouEm = useRef(0);
   const marcasRef = useRef<Marcas | null>(null); marcasRef.current = marcas;
   const [fav, setFav] = useState(false);
   const [autoProx, setAutoProx] = useState(true);
@@ -75,6 +91,7 @@ export default function Player() {
   const [, setTick] = useState(0);
   const tentativas = useRef(0);
   const retomar = useRef(0);
+  const ultimaBoa = useRef(0); // último ponto que tocou de verdade: a reconexão volta para ele (antes voltava ao início)
   const esconder = useRef<ReturnType<typeof setTimeout> | null>(null);
   const video = useRef<VideoView>(null);
   const [pip, setPip] = useState(false);
@@ -103,29 +120,91 @@ export default function Player() {
 
   // fonte inicial fixa: o mesmo player troca de vídeo com replace (não recria a cada canal/episódio)
   // PC + .m3u8: começa vazio e o hls.js liga no <video> logo depois (ver carregar)
-  const [fonte0] = useState(() => { const f = atual(); return f && usaHlsJs(f.url) && !arquivoDe(f.url) ? null : fonte(f); });
+  // filme/episódio da internet também começa vazio: o 1º vídeo passa por carregar(), que tira a impressão digital antes de abrir
+  // (só no celular: no PC o navegador interno barra/demora o pedido direto ao servidor da lista e atrasava cada vídeo)
+  const tiraHash = (f: Faixa) => Platform.OS !== 'web' && f.tipo !== 'live' && !arquivoDe(f.url);
+  const vaiPorCarregar = (f?: Faixa | null) => !!f && !arquivoDe(f.url) && (usaHlsJs(f.url) || tiraHash(f));
+  const [fonte0] = useState(() => { const f = atual(); return vaiPorCarregar(f) ? null : fonte(f); });
   const hls = useRef(controleHls()).current;
   const iniciado = useRef(false);
   const brilho = useRef(0.5);
   const volSistema = useRef(0.5); // volume do celular (o mesmo dos botões laterais)
   const player = useVideoPlayer(fonte0, (p) => {
     p.staysActiveInBackground = true;      // som continua com a tela apagada / app minimizado
+    p.preservesPitch = true;               // 2× / 1,5×: só acelera, sem a voz ficar fina (no Android o padrão era mudar o tom)
     p.showNowPlayingNotification = true;   // controles na notificação e na tela de bloqueio
     p.play();
   });
   const live = faixa?.tipo === 'live';
   const carregar = (f: Faixa) => {
+    prontoUrl.current = ''; trocouEm.current = Date.now();
+    // outro vídeo (não reconexão): a última posição boa era do episódio anterior e faria o novo pular para o fim dele
+    if (ultUrl.current !== f.url) { ultUrl.current = f.url; ultimaBoa.current = 0; }
+    parado.current = { p: -1, desde: Date.now() };
     hls.soltar();
     if (usaHlsJs(f.url) && !arquivoDe(f.url)) {
       player.replace(null);
-      hls.ligar(() => videoDoRef(video), f.url, (d) => { if (pc && !saindo.current) abrirNoMpvRef.current?.(); else setMsg(`Não foi possível reproduzir. ${d}`); });
+      hls.ligar(() => videoDoRef(video), f.url, (d) => {
+        if (saindo.current) return;
+        logErro('player', `HLS falhou (${d}): ${[f.titulo, f.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(f.url) });
+        // PC: não abre mais o player completo sozinho (abria em tela cheia do nada): oferece no cartão
+        setCarregando(false); setMsg(`Não foi possível reproduzir. ${d}`);
+        if (pc) setDicaMpv('erro');
+      });
+      vigiar(f);
       return;
     }
-    player.replace(fonte(f)); player.play();
+    // solta o vídeo anterior antes de pedir o próximo: o servidor da lista (1 conexão) segurava o novo
+    // enquanto a conexão do episódio anterior continuava aberta, e o player ficava carregando sem erro
+    try { player.pause(); player.replace(null); } catch { /* ok */ }
+    const v: any = videoDaTela();
+    if (v) { try { v.removeAttribute('src'); v.load(); } catch { /* ok */ } }
+    setTimeout(async () => {
+      // 1ª vez neste vídeo: tira a "impressão digital" (2 pedaços de 64 KB) antes de abrir o vídeo,
+      // porque o servidor da lista só aceita 1 conexão (depois de abrir, o pedido brigaria com o vídeo)
+      if (tiraHash(f)) await hashDoArquivo(f.url).catch(() => '');
+      if (saindo.current || atual()?.url !== f.url) return;
+      player.replace(fonte(f)); player.play();
+    }, 500);
+    vigiar(f);
   };
+  // vigia: vídeo que não carrega em 20 s (sem erro nenhum) conta como falha e reconecta
+  const vigia = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ao fechar a tela o player é liberado: timers pendentes (status, trilhas, vigia, reconexão) não podem mais mexer nele
+  useEffect(() => () => { saindo.current = true; if (vigia.current) clearTimeout(vigia.current); }, []);
+  const vigiar = (f: Faixa) => {
+    if (vigia.current) clearTimeout(vigia.current);
+    vigia.current = setTimeout(() => {
+      if (saindo.current || atual()?.url !== f.url || !carregandoRef.current) return;
+      const nome = [f.titulo, f.sub].filter(Boolean).join(' · ');
+      if (tentativas.current < TENTATIVAS) {
+        tentativas.current += 1;
+        logAviso('player', `Não carregou em 20 s, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${nome}`, { fonte: semSenha(f.url) });
+        if (f.tipo !== 'live' && ultimaBoa.current > 5) retomar.current = Math.max(retomar.current, ultimaBoa.current - 2);
+        setMsg(`Demorando para carregar. Tentando de novo (${tentativas.current} de ${TENTATIVAS})…`);
+        carregar(f);
+      } else {
+        logErro('player', `Não carregou depois de ${TENTATIVAS} tentativas: ${nome}`, { fonte: semSenha(f.url) });
+        setCarregando(false); setMsg('O servidor da lista não está entregando este vídeo agora. Tente de novo em instantes.');
+        if (pc) setDicaMpv('erro');
+      }
+    }, 20000);
+  };
+  useEffect(() => () => { if (vigia.current) clearTimeout(vigia.current); }, []);
+  const meuId = useRef(0);
+  // limite de telas da conta atingido: para o vídeo e explica (sem ficar reconectando)
+  const negarTela = (m: string) => {
+    tentativas.current = TENTATIVAS + 1;
+    logAviso('telas', m);
+    hls.soltar();
+    try { player.pause(); player.replace(null); } catch { /* ok */ }
+    setCarregando(false); setMsg(m);
+  };
+  useEffect(() => aoPerderTela((m) => { if (!saindo.current) negarTela(m); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // fechou o player (sem minimizar e sem outro player no lugar): libera a vaga
+  useEffect(() => () => { if (ativo === meuId.current && !miniAtual()) soltarTela(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const abrirNoMpvRef = useRef<(() => void) | null>(null);
   useEffect(() => () => hls.soltar(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const meuId = useRef(0);
   useEffect(() => {
     const id = ++ativo; meuId.current = id;
     const t = setInterval(() => {
@@ -156,11 +235,22 @@ export default function Player() {
   useEffect(() => { mostrarUi(); return () => { if (esconder.current) clearTimeout(esconder.current); }; }, [mostrarUi]);
 
   const avisar = (t: string) => { setAviso(t); setTimeout(() => setAviso(''), 1500); };
+  // chegou nos créditos/fim: marca visto; filme sai do "Continuar assistindo"; série só no último episódio dela
+  const tirouDoContinuar = useRef('');
+  const terminou = (f: Faixa) => {
+    if (!lista) return;
+    marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f));
+    if (tirouDoContinuar.current === f.url || !(f.tipo === 'vod' || (f.tipo === 'episode' && f.ultimoDaSerie))) return;
+    tirouDoContinuar.current = f.url;
+    const r = { item: f.item, titulo: f.titulo, url: f.url, serieId: f.serieId, em: 0 };
+    removerRecente(lista.id, r); removerRecenteG(chaveBase(r));
+  };
 
   // ao trocar de faixa: posição salva, "continuar assistindo", favorito
   useEffect(() => {
     if (!faixa || !lista) return;
-    tentativas.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
+    tentativas.current = 0; ultimaBoa.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
+    logInfo('player', `Abriu ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { tipo: faixa.tipo, fonte: semSenha(faixa.url) });
     setCardProx(''); setMsg(''); setCarregando(true); setPos(0); setDur(0);
     (async () => {
       // progresso desta lista; se não tiver, o do mesmo título visto em outra lista
@@ -170,18 +260,22 @@ export default function Player() {
       guardarRecenteG(lista, rec);
       if (faixa.tipo === 'live') setFav(await ehFavorito(lista.id, faixa.item));
     })();
-    setMarcas(null);
-    setLegExt(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; setBusca({ st: '', itens: [] });
+    setMarcas(null); setIgnorados([]); setAvisoPulo('');
+    setLegExt(null); setGuardada(null); setFala(''); setAtraso(0); setEscala(1); pontoSinc.current = null; pontos.current = []; setBusca({ st: '', itens: [] });
     if (faixa.tipo !== 'live') {
       const f = faixa;
       escolhaDe(f.url).then(async (e) => {
         if (!e) return;
+        if (e.off) { if (atual()?.url === f.url) setGuardada(e); return; } // desligada: não liga sozinha, mas lembra a sincronia
         // escolhas antigas (sem v: 2) vinham com velocidade errada da regra anterior: volta para 1
-        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
+        try { const cues = await baixarLegenda(f, e.id); if (atual()?.url === f.url && cues.length) { setLegExt({ id: e.id, nome: e.nome, cues }); setAtraso(e.atraso || 0); setEscala(e.v === 2 ? e.escala || 1 : 1); pontos.current = [...(e.pts || [])].sort((x, y) => x[1] - y[1]); player.subtitleTrack = null; } } catch { /* sem internet: segue sem */ }
       });
     }
-    if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv(); return; }
-    if (iniciado.current || (usaHlsJs(faixa.url) && !arquivoDe(faixa.url))) carregar(faixa);
+    // telas simultâneas: pega a vaga desta tela no site (arquivo baixado não usa conexão da lista)
+    if (arquivoDe(faixa.url)) soltarTela();
+    else { const fx = faixa; pegarTela(lista, [fx.titulo, fx.sub].filter(Boolean).join(' · ')).then((m) => { if (m && atual()?.url === fx.url && !saindo.current) negarTela(m); }); }
+    if (pc && sempreMpv() && !arquivoDe(faixa.url)) { abrirNoMpv('Ajustes: sempre no player completo'); return; }
+    if (iniciado.current || vaiPorCarregar(faixa)) carregar(faixa);
     iniciado.current = true;
     mostrarUi();
   }, [faixa?.url, lista]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -189,26 +283,51 @@ export default function Player() {
   useEffect(() => {
     const st = player.addListener('statusChange', ({ status: s, error }) => {
       if (s === 'readyToPlay') {
+        if (faixa) prontoUrl.current = faixa.url;
+        const reconectou = tentativas.current > 0 && tentativas.current <= TENTATIVAS;
+        if (reconectou) logInfo('player', `Voltou a tocar depois de ${tentativas.current} tentativa(s)`);
         setCarregando(false); setMsg(''); tentativas.current = 0;
         if (Platform.OS === 'web' && !comecou.current) { comecou.current = true; if (!player.playing) player.play(); }
-        if (retomar.current > 0) { player.currentTime = retomar.current; retomar.current = 0; }
+        if (retomar.current > 0) {
+          if (reconectou) logInfo('player', `Reconectou e voltou para ${Math.floor(retomar.current / 60)}:${String(Math.floor(retomar.current % 60)).padStart(2, '0')}`);
+          player.currentTime = retomar.current; retomar.current = 0;
+        }
         if (!live && prefs.current?.velocidade) player.playbackRate = prefs.current.velocidade;
         escolherTrilhas();
+        // diagnóstico: o arquivo da lista traz legenda embutida? (só uma vez por vídeo)
+        if (!live && faixa && trilhasLogadas.current !== faixa.url) {
+          trilhasLogadas.current = faixa.url;
+          setTimeout(() => {
+            if (saindo.current || atual()?.url !== faixa.url) return; // player já liberado (saiu/trocou): mexer nele derrubava o app
+            let leg: string[] = [], aud: string[] = [];
+            try {
+              leg = (player.availableSubtitleTracks || []).map((t: any) => t.language || t.label || '?');
+              aud = (player.availableAudioTracks || []).map((t: any) => t.language || t.label || '?');
+            } catch { return; }
+            logInfo('trilhas', `Legendas embutidas: ${leg.length ? leg.join(', ') : 'nenhuma'} · áudios: ${aud.length ? aud.join(', ') : 'nenhum'}`, { fonte: semSenha(faixa.url) });
+          }, 3000);
+        }
       } else if (s === 'loading') setCarregando(true);
       else if (s === 'error') {
         if (saindo.current) return;
-        // PC: formato que o Chromium não toca (.ts, codec) → player completo direto, sem ficar reconectando
-        const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado
-        if (pc && faixa && (precisaMpv(faixa.url) || cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) { abrirNoMpv(); return; }
-        // não desiste pelo "limite de telas" que o provedor informa: muitos deixam esse número desatualizado
-        // (ex.: plano com 3 telas e o servidor dizendo 2). Reconecta normalmente; o limite só vira explicação no fim.
+        const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado (ou servidor falhou)
+        const nome = [faixa?.titulo, faixa?.sub].filter(Boolean).join(' · ');
+        logErro('player', `Falha ao tocar ${nome}: ${error?.message || 'sem detalhe'}${cod ? ` (código ${cod})` : ''} · tentativa ${tentativas.current + 1}`, { fonte: semSenha(faixa?.url) });
+        // PC: só vai direto para o player completo o que o Chromium nunca toca (.ts, .avi…).
+        // Código 3/4 também aparece quando o servidor da lista pisca: aí reconecta e só oferece o player completo no cartão.
+        if (pc && faixa && precisaMpv(faixa.url)) { abrirNoMpv('formato que o player embutido não toca'); return; }
+        // NÃO desistir pelo "limite de telas" que o provedor informa (ver CLAUDE.md): muitos deixam esse número
+        // desatualizado (plano com 3 telas e o servidor dizendo 2). Reconecta normalmente; o limite só explica no fim.
         if (tentativas.current > TENTATIVAS) return;
         if (tentativas.current < TENTATIVAS) {
           tentativas.current += 1;
+          // reconecta e volta para onde estava (2 s antes, para não perder a fala)
+          if (!live && ultimaBoa.current > 5) retomar.current = Math.max(retomar.current, ultimaBoa.current - 2);
           setMsg(`Sinal perdido. Reconectando (tentativa ${tentativas.current} de ${TENTATIVAS})…`);
           setTimeout(() => { if (faixa && !saindo.current && tentativas.current <= TENTATIVAS) carregar(faixa); }, 3000);
         } else {
           setCarregando(false);
+          logErro('player', `${live ? 'Canal fora do ar' : 'Não abriu'} depois de ${TENTATIVAS} tentativas: ${[faixa?.titulo, faixa?.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa?.url), erro: error?.message || '' });
           setMsg(live ? 'Este canal está fora do ar agora. Escolha outro em Canais.' : `Não foi possível reproduzir. ${error?.message || ''}`);
           if (pc) setDicaMpv('erro');
           // depois de tentar tudo: se o provedor diz que as telas estão todas em uso, essa é a explicação provável
@@ -220,10 +339,12 @@ export default function Player() {
     const ta = player.addListener('availableAudioTracksChange', () => escolherTrilhas());
     const tl = player.addListener('availableSubtitleTracksChange', () => escolherTrilhas());
     const fim = player.addListener('playToEnd', () => {
-      if (!lista || !faixa) return;
-      { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); }
+      if (!lista || !faixa || saindo.current || prontoUrl.current !== faixa.url) return;
+      // trocar de episódio (Assistir agora) soltava o vídeo anterior e disparava "fim" → abria o seguinte também e pulava um
+      if (Date.now() - trocouEm.current < 8000) { logAviso('proximo', 'Fim ignorado logo após trocar de episódio'); return; }
+      terminou(faixa);
       guardarPosicao(lista.id, faixa.url, 0, 0); salvarPosicaoG(chaveFaixa(faixa), 0, 0);
-      if (faixa.tipo === 'episode' && proxima() && autoProx) setFaixa(avancar(1)); else sair();
+      if (faixa.tipo === 'episode' && proxima() && autoProx) { logInfo('proximo', `Fim do episódio: abriu o próximo sozinho (${proxima()?.sub || ''})`); setFaixa(avancar(1)); } else sair();
     });
     return () => { st.remove(); pl.remove(); fim.remove(); ta.remove(); tl.remove(); };
   }, [player, faixa, lista, autoProx]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -254,14 +375,39 @@ export default function Player() {
       const d = player.duration || 0;
       setPos(p); setDur(d);
       ciclo += 1;
-      if (!live && d > 0) {
+      // travado: diz que está tocando mas a posição não anda (servidor da lista parou de mandar dados sem erro).
+      // Acontecia ao ir para o próximo episódio: o vídeo "abria" e ficava parado sem nunca reconectar.
+      if (!live && !saindo.current && !noMpvRef.current && !pausouAqui.current && !carregandoRef.current && !(d > 0 && d - p < 3)) {
+        const v: any = Platform.OS === 'web' ? videoDaTela() : null;
+        const querTocar = player.playing || (v && !v.paused);
+        const tr = parado.current;
+        if (!querTocar || Math.abs(p - tr.p) > 0.2) { tr.p = p; tr.desde = Date.now(); }
+        else if (Date.now() - tr.desde > (Date.now() - trocouEm.current < 40000 ? 8000 : 15000) && tentativas.current < TENTATIVAS) {
+          tr.desde = Date.now();
+          tentativas.current += 1;
+          logAviso('player', `Parado sem avançar em ${tempo(p)}, reconectando (tentativa ${tentativas.current} de ${TENTATIVAS}): ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) });
+          if (p > 5) retomar.current = Math.max(retomar.current, p - 1);
+          setCarregando(true);
+          carregar(faixa);
+          return;
+        }
+      } else { parado.current.p = p; parado.current.desde = Date.now(); }
+      // já tocando com retomada pendente (a posição salva chegou depois do vídeo abrir): aplica agora
+      if (!live && retomar.current > 0 && player.playing && p > 0.5) { player.currentTime = retomar.current; retomar.current = 0; return; }
+      if (!live && d > 0 && player.playing && p > 1 && retomar.current === 0) ultimaBoa.current = p;
+      // retomada pendente (abrindo ou reconectando): a posição ainda é 0 e não pode apagar o "onde parou"
+      if (!live && d > 0 && retomar.current === 0) {
         if (ciclo % 10 === 0) { guardarPosicao(lista.id, faixa.url, Math.floor(p), Math.floor(d)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(p), Math.floor(d)); }
-        let cred = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
-        // créditos marcados na base: o card do próximo episódio aparece quando eles começam
+        const visto = faixa.tipo === 'episode' ? Math.max(90, Math.min(150, d * 0.06)) : Math.max(180, d * 0.05);
+        // card do próximo: sem marcas, só nos últimos ~40 s; com créditos marcados na base, quando eles começam
+        let cred = 40;
         const mc = marcasRef.current?.credits;
         if (mc && mc[0] > d * 0.7 && mc[0] < d) cred = Math.max(20, d - mc[0]);
-        if (d - p <= cred) { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); }
-        if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => (c === '' ? 'mostrar' : c));
+        if (d - p <= Math.max(visto, cred)) terminou(faixa);
+        if (faixa.tipo === 'episode' && proxima() && d - p <= cred && d > 600) setCardProx((c) => {
+          if (c === '') logInfo('proximo', `Card do próximo episódio a ${Math.round(d - p)} s do fim (créditos ${mc ? 'marcados na TheIntroDB' : 'estimados'})`);
+          return c === '' ? 'mostrar' : c;
+        });
       }
       if (live && ciclo % 30 === 0) setTick((t) => t + 1);
       // PC: som AC3/DTS ou imagem HEVC que o Chromium não decodifica → oferece o player completo
@@ -271,7 +417,7 @@ export default function Player() {
           // faixa de som que o Chromium não decodifica nem aparece em audioTracks: vídeo andando e 0 bytes de som
           const semSom = v.webkitAudioDecodedByteCount === 0 && v.webkitVideoDecodedByteCount > 0;
           const semImg = !live && v.videoWidth === 0 && (v.videoTracks?.length || 0) > 0;
-          if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); }
+          if (semSom || semImg) { jaAvisouMpv.current = true; setDicaMpv(semSom ? 'som' : 'imagem'); logAviso('player', `${semSom ? 'Sem som (AC3/DTS?)' : 'Sem imagem (HEVC?)'} no player embutido: ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(faixa.url) }); }
         }
       }
       if (ciclo >= 3) mandarStatus(); // manda quando muda (tocando/pausado) e, parado no mesmo estado, a cada ~1 min
@@ -282,12 +428,35 @@ export default function Player() {
   // abertura/resumo/créditos: pergunta ao site uma vez por episódio, quando a duração já é conhecida
   const durOk = dur > 0;
   useEffect(() => {
-    if (!faixa || faixa.tipo !== 'episode' || !durOk) return;
-    let vivo = true;
-    marcasDo(faixa, player.duration || 0).then((m) => { if (vivo) setMarcas(m); });
-    return () => { vivo = false; };
+    // a duração tem de ser a do episódio novo (logo após trocar, o estado ainda tinha a do anterior e ia "dur 0")
+    if (!faixa || faixa.tipo !== 'episode' || !durOk || !(player.duration > 0)) return;
+    let vivo = true, t: ReturnType<typeof setTimeout> | undefined;
+    // falha de rede: tenta de novo em 10 s e 30 s (antes ficava o episódio inteiro sem o botão de pular)
+    const tentar = (n: number) => marcasDo(faixa, player.duration || 0).then((m) => {
+      if (!vivo) return;
+      if (m) setMarcas(m); else if (n < 2) t = setTimeout(() => tentar(n + 1), n ? 30000 : 10000);
+    });
+    tentar(0);
+    return () => { vivo = false; clearTimeout(t); };
   }, [faixa, durOk]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pulo = !pip && !painel ? pularAgora(marcas, pos) : null;
+  const pulo0 = !pip && !painel ? pularAgora(marcas, pos) : null;
+  const pulo = pulo0 && !ignorados.includes(pulo0.tipo) ? pulo0 : null;
+  const epTxt = () => `${faixa?.titulo || ''} ${faixa?.sub || ''}`;
+  const fazerPulo = () => {
+    if (!pulo) return;
+    logInfo('abertura', `Pulou ${pulo.tipo} de ${Math.round(pos)} s para ${Math.round(pulo.ate)} s: ${epTxt()}`);
+    player.currentTime = pulo.ate; setPos(pulo.ate);
+  };
+  const ignorarPulo = () => {
+    if (!pulo) return;
+    const t = pulo.tipo === 'resumo' ? marcas?.recap : marcas?.intro;
+    logAviso('abertura', `Marca errada? Usuário dispensou "${pulo.tipo}" em ${Math.round(pos)} s (marca ${t ? `${t[0]}–${t[1]} s` : '?'}): ${epTxt()}`);
+    setIgnorados((l) => [...l, pulo.tipo]);
+    setAvisoPulo(pulo.tipo);
+    clearTimeout(avisoPuloT.current); avisoPuloT.current = setTimeout(() => setAvisoPulo(''), 4000);
+  };
+  const desfazerIgnorar = () => { setIgnorados((l) => l.filter((x) => x !== avisoPulo)); setAvisoPulo(''); clearTimeout(avisoPuloT.current); };
+  useEffect(() => () => clearTimeout(avisoPuloT.current), []);
 
   legExtRef.current = !!legExt;
   // fala da legenda da internet no tempo do vídeo (5x por segundo)
@@ -299,7 +468,9 @@ export default function Player() {
       // pulou mais de 2 min depois de sincronizar: oferece conferir a sincronia (um 2º ponto acerta a velocidade)
       if (antes >= 0 && pontoSinc.current && Math.abs(agora - antes) > 120) { setDicaSinc(true); clearTimeout(dica); dica = setTimeout(() => setDicaSinc(false), 9000); }
       antes = agora;
-      const t = falaEm(legExt.cues, (agora - atraso) / escala); setFala((x) => (x === t ? x : t));
+      const t = falaEm(legExt.cues, tempoLegenda(agora, pontos.current, escala, atraso)); setFala((x) => (x === t ? x : t));
+      // o atraso mostrado no painel é o do trecho em que o vídeo está
+      if (pontos.current.length) { const b = Math.round(atrasoEm(agora, pontos.current, escala, atraso) * 100) / 100; setAtraso((x) => (Math.abs(x - b) < 0.05 ? x : b)); }
     }, 200);
     return () => { clearInterval(id); clearTimeout(dica); };
   }, [legExt, atraso, escala, player]);
@@ -312,8 +483,13 @@ export default function Player() {
   }
   function aplicarLegenda(f: NonNullable<typeof faixa>, o: OpcaoLegenda, cues: Cue[], esc: number) {
     player.subtitleTrack = null;
-    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(0); setEscala(esc); pontoSinc.current = null;
-    gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: 0, escala: esc });
+    // a mesma versão que estava sincronizada e foi desligada: volta com a sincronia (desligar/ligar não zera nem conta toque)
+    const g = guardada && guardada.id === o.id ? guardada : null;
+    const at = g ? g.atraso || 0 : 0, e = g ? g.escala || 1 : esc;
+    pontos.current = g?.pts || []; pontoSinc.current = null; setGuardada(null);
+    setLegExt({ id: o.id, nome: o.nome, cues }); setAtraso(at); setEscala(e);
+    gravarEscolha(f.url, { id: o.id, nome: o.nome, atraso: at, escala: e, pts: pontos.current });
+    if (g) logInfo('legenda', `Religou a legenda com a sincronia guardada (atraso ${at.toFixed(2)} s, velocidade ${e.toFixed(4)}×)`);
   }
   async function usarLegenda(o: OpcaoLegenda) {
     if (!faixa) return;
@@ -335,7 +511,20 @@ export default function Player() {
     let r: { itens: OpcaoLegenda[]; diag?: string };
     try { r = await buscarLegendas(f); } catch (e: any) { return setBusca({ st: 'erro', itens: [], erro: e?.message || 'Não deu para buscar agora.' }); }
     if (!r.itens.length) return setBusca({ st: 'ok', itens: [], diag: r.diag });
-    const cands = r.itens.slice(0, 6);
+    // legenda feita para este arquivo (achada pela impressão digital): já vem sincronizada, usa direto
+    const exata = r.itens.find((o) => o.exato);
+    if (exata) {
+      try {
+        const cues = await baixarLegenda(f, exata.id);
+        if (cues.length && atual()?.url === f.url) {
+          setBusca({ st: 'ok', itens: r.itens });
+          logInfo('legenda', `Usou a legenda feita para este arquivo: ${exata.nome}`);
+          return aplicarLegenda(f, exata, cues, 1);
+        }
+      } catch { /* segue com a escolha normal */ }
+    }
+    // OpenSubtitles tem limite diário de downloads: no teste automático entram no máximo 2 dele (depois das do SubDL)
+    const cands = [...r.itens.filter((o) => !o.exato && !o.id.startsWith('os:')), ...r.itens.filter((o) => !o.exato && o.id.startsWith('os:')).slice(0, 2)].slice(0, 6);
     let melhor: { o: OpcaoLegenda; cues: Cue[]; nota: number; escala: number } | null = null;
     let feitos = 0;
     const testar = async (o: OpcaoLegenda) => {
@@ -356,69 +545,87 @@ export default function Player() {
     setPainel('');
     avisar(m.nota > 100 ? 'Legenda ativada, mas nenhuma versão encaixou certinho. Se precisar, use Sincronizar pela fala.' : 'Legenda ativada');
   }
+  async function religar() {
+    if (!faixa || !guardada) return;
+    const f = faixa, g = guardada;
+    try {
+      const cues = await baixarLegenda(f, g.id);
+      if (atual()?.url !== f.url || !cues.length) return;
+      aplicarLegenda(f, { id: g.id, nome: g.nome } as OpcaoLegenda, cues, g.escala || 1);
+      setPainel(''); avisar('Legenda ligada');
+    } catch (e: any) { avisar(e?.message || 'Não deu para baixar a legenda'); }
+  }
   function legendaEmbutida(t: any | null) {
     player.subtitleTrack = t;
-    if (legExt && faixa) { setLegExt(null); gravarEscolha(faixa.url, null); }
+    if (legExt && faixa) {
+      // desligou: guarda a sincronia (atraso, velocidade e toques) para religar igual
+      const e: Escolha = { id: legExt.id, nome: legExt.nome, atraso, escala, pts: pontos.current, off: true };
+      setLegExt(null); setGuardada(e); gravarEscolha(faixa.url, e);
+    }
     setTick((x) => x + 1);
   }
-  function ajustarAtraso(d: number) {
-    const n = Math.round((atraso + d) * 10) / 10;
-    setAtraso(n);
-    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala });
+  const pulso = useRef(new Animated.Value(0)).current;
+  function ajustarAtraso(d: number | null) {
+    const n = d === null ? 0 : Math.round((atraso + d) * 100) / 100;
+    const e = d === null ? 1 : escala;
+    if (d === null) { pontoSinc.current = null; pontos.current = []; }
+    else if (pontos.current.length) {
+      // ajuste fino vale para o trecho atual: move o toque que manda nele
+      const v = player.currentTime || 0;
+      let i = 0;
+      pontos.current.forEach((p, k) => { if (p[1] <= v + 0.01) i = k; });
+      pontos.current = pontos.current.map((p, k) => (k === i ? [p[0], p[1] + d] as [number, number] : p));
+    }
+    setAtraso(n); setEscala(e);
+    if (legExt && faixa) gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: n, escala: e, pts: pontos.current });
+    pulso.setValue(1); Animated.timing(pulso, { toValue: 0, duration: 450, useNativeDriver: true }).start();
   }
   // sincronizar pela fala: você toca na fala que acabou de ouvir.
-  // 1 toque acerta o atraso; um 2º toque bem mais adiante (5+ min) corrige também a velocidade (legenda que escorrega)
+  // cada toque vale para o trecho dali para a frente (legenda de outra versão tem cortes diferentes)
   function sincronizarCom(c: number) {
     if (!legExt || !faixa) return;
     const v = Math.max(0, (player.currentTime || 0) - 0.4); // tempo de reação
-    const p0 = pontoSinc.current;
-    // 1 toque: atraso + velocidade deduzida pela duração (vídeo de 25 quadros com legenda de 23,976 escorrega ~2,5 s/min)
-    let { escala: a, atraso: b } = escalaPorAncora(legExt.cues, player.duration || 0, c, v);
-    // 2º toque bem adiante (3+ min): mede a velocidade de verdade entre os dois pontos
-    if (p0 && Math.abs(v - p0.v) > 180 && Math.abs(c - p0.c) > 60) {
-      const na = (v - p0.v) / (c - p0.c);
-      if (na > 0.9 && na < 1.1) { a = razaoMedida(na); b = v - a * c; }
-    }
+    pontos.current = comToque(pontos.current, c, v);
     pontoSinc.current = { c, v };
-    setEscala(a); setAtraso(Math.round(b * 100) / 100);
-    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: Math.round(b * 100) / 100, escala: a });
-    setPainel(''); setDicaSinc(false); avisar(a !== 1 ? 'Sincronizado (velocidade da legenda corrigida)' : 'Sincronizado');
+    const b = Math.round((v - escala * c) * 100) / 100;
+    setAtraso(b);
+    gravarEscolha(faixa.url, { id: legExt.id, nome: legExt.nome, atraso: b, escala, pts: pontos.current });
+    const vm = velocidadeMedida(pontos.current);
+    logInfo('legenda', `Sincronizou pela fala: atraso ${b.toFixed(2)} s em ${tempo(v)} · ${pontos.current.length} toque(s) · ${vm ? `deriva medida ${((1 / vm - 1) * 100).toFixed(2)}%` : 'deriva ainda não medida'}`, { fala: Math.round(c), video: Math.round(v), dur: Math.round(player.duration || 0) });
+    setPainel(''); setDicaSinc(false); avisar('Sincronizado a partir daqui');
   }
-  // fala que a legenda acha que é agora: a lista de sincronia abre nela
-  const idxAgora = () => {
-    if (!legExt) return 0;
-    const t = ((player.currentTime || 0) - atraso) / escala;
-    let i = legExt.cues.findIndex((x) => x[0] >= t);
-    if (i < 0) i = legExt.cues.length - 1;
-    return Math.max(0, i - 4);
-  };
 
   function sair() {
     if (lista && faixa && !live) { guardarPosicao(lista.id, faixa.url, Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); salvarPosicaoG(chaveFaixa(faixa), Math.floor(player.currentTime || 0), Math.floor(player.duration || 0)); }
     status('home', null);
+    soltarTela();
     router.back();
   }
   // PC: abre no mpv; ao fechar a janela dele, salva onde parou e volta para a tela anterior
-  const abrirNoMpv = async () => {
+  const abrirNoMpv = async (motivo = 'você escolheu') => {
     if (!pc || !faixa || noMpvRef.current) return;
     noMpvRef.current = true;
     const f = faixa;
+    logAviso('mpv', `Abriu no player completo (${motivo}): ${[f.titulo, f.sub].filter(Boolean).join(' · ')}`, { fonte: semSenha(f.url) });
+    const neg = await pegarTela(lista, [f.titulo, f.sub].filter(Boolean).join(' · '));
+    if (neg) { noMpvRef.current = false; negarTela(neg); return; }
     const inicio = live ? 0 : player.currentTime || retomar.current || 0;
     saindo.current = true; // o player embutido para de reconectar e solta a conexão com o servidor
     hls.soltar();
     try { player.pause(); player.replace(null); } catch { /* ok */ }
     setNoMpv(true); setDicaMpv(''); setMsg(''); setCarregando(false);
     const r = await pc.mpv({ url: f.url, titulo: [f.titulo, f.sub].filter(Boolean).join(' · '), inicio });
-    if (!r.ok) { noMpvRef.current = false; setNoMpv(false); setMsg(r.erro || 'Não foi possível abrir o player completo.'); return; }
+    if (!r.ok) { logErro('mpv', `Player completo não abriu: ${r.erro || 'sem detalhe'}`); noMpvRef.current = false; setNoMpv(false); setMsg(r.erro || 'Não foi possível abrir o player completo.'); return; }
     if (lista && !live && r.pos) {
       const p0 = Math.floor(r.pos), d0 = Math.floor(r.dur || 0);
       guardarPosicao(lista.id, f.url, p0, d0); salvarPosicaoG(chaveFaixa(f), p0, d0);
-      if (d0 > 0 && d0 - p0 < 120) { marcarVisto(lista.id, f.url); marcarVistoG(chaveFaixa(f)); }
+      if (d0 > 0 && d0 - p0 < 120) terminou(f);
     }
     status('home', null);
+    soltarTela();
     router.back();
   };
-  abrirNoMpvRef.current = abrirNoMpv;
+  abrirNoMpvRef.current = () => abrirNoMpv();
   // janelinha: no celular, o PiP do Android; no PC, a janela flutuante do Chromium (fica por cima dos outros programas)
   const abrirJanelinha = () => {
     if (ehPC && pc) pc.telaCheia(false);
@@ -428,7 +635,18 @@ export default function Player() {
     if (pc) pc.telaCheia();
     else if (typeof document !== 'undefined') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); }
   };
-  const pausar = () => { if (player.playing) { pausouAqui.current = true; player.pause(); } else { pausouAqui.current = false; player.play(); } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
+  const pausar = () => {
+    if (player.playing) { pausouAqui.current = true; pausouEm.current = Date.now(); player.pause(); }
+    else {
+      pausouAqui.current = false;
+      // pausa longa: o servidor da lista fecha a conexão parada e o "play" dava erro + reconexão + travada.
+      // Volta já reconectando no mesmo ponto (1 recarga rápida em vez de erro e 20 s parado)
+      if (!live && faixa && pausouEm.current && Date.now() - pausouEm.current > 60000 && (player.currentTime || 0) > 5) {
+        logInfo('player', `Voltou de pausa de ${Math.round((Date.now() - pausouEm.current) / 60000)} min: reabrindo em ${tempo(player.currentTime || 0)}`);
+        retomar.current = Math.max(0, (player.currentTime || 0) - 1); setCarregando(true); carregar(faixa);
+      } else player.play();
+      pausouEm.current = 0;
+    } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
   const pular = (s: number, semUi = false) => { player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
   const trocarCanal = (d: number) => { const f = avancar(d); if (f) setFaixa(f); };
   const ir = (i: number) => { setPainel(''); const f = irPara(i); if (f) setFaixa(f); };
@@ -576,7 +794,7 @@ export default function Player() {
   };
   const alternarMudo = () => definirVolume(volApp.mudo && volApp.v === 0 ? 0.5 : volApp.v, !volApp.mudo);
   const atalhos = useRef<any>({});
-  atalhos.current = { mudarVolume, alternarMudo, trocarCanal, abrirJanelinha, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
+  atalhos.current = { mudarVolume, alternarMudo, trocarCanal, abrirJanelinha, temPulo: !!pulo, fazerPulo, ignorarPulo, alternarDiag: () => setDiag((d) => (d ? null : ['Medindo…'])), abrirProx: () => { if (faixa?.tipo === 'episode' && proxima()) setFaixa(avancar(1)); } };
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     let ultMov = 0;
@@ -594,6 +812,8 @@ export default function Player() {
       else if (k === 'n' || k === 'N') a.abrirProx();
       else if (k === 'i' || k === 'I') a.alternarDiag();
       else if ((k === 'p' || k === 'P') && ehPC) a.abrirJanelinha();
+      else if ((k === 's' || k === 'S') && a.temPulo) { e.preventDefault(); a.fazerPulo(); }
+      else if (k === 'Escape' && a.temPulo && !c.painel) { e.preventDefault(); a.ignorarPulo(); }
       else if (k === 'Escape') { e.preventDefault(); if (c.painel) c.setPainel(''); else if (c.telaCheia) c.alternarTelaCheia(); else c.sair(); }
     };
     const mover = () => { const t = Date.now(); if (t - ultMov > 250) { ultMov = t; if (!ult.current.travado) ult.current.mostrarUi(); } };
@@ -686,7 +906,7 @@ export default function Player() {
           <Text style={s.dicaTit}>{dicaMpv === 'som' ? 'Sem som?' : dicaMpv === 'imagem' ? 'Sem imagem?' : 'Tentar no player completo?'}</Text>
           <Text style={s.dicaSub}>{dicaMpv === 'erro' ? 'O player completo toca formatos que este não abre.' : 'Este vídeo usa um formato que o player embutido não toca. O player completo toca.'}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={abrirNoMpv} testID="abrir-mpv"><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Player completo</Text></Pressable>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => abrirNoMpv(dicaMpv === 'som' ? 'sem som no embutido' : dicaMpv === 'imagem' ? 'sem imagem no embutido' : 'erro no embutido')} testID="abrir-mpv"><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Player completo</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setDicaMpv('')}><Text style={s.cardBtnTxt}>Fechar</Text></Pressable>
           </View>
         </View>
@@ -726,7 +946,7 @@ export default function Player() {
         </View>
       ) : null}
 
-      {fala && !pip ? (
+      {fala && !pip && painel !== 'sinc' ? (
         <View pointerEvents="none" style={[s.legenda, { bottom: ui ? 118 : 26 }]}>
           <Text style={[s.legendaTxt, { fontSize: larg > 700 ? 19 : 16 }]}>{fala}</Text>
         </View>
@@ -736,7 +956,7 @@ export default function Player() {
       {msg ? <View style={[s.centro, { justifyContent: 'flex-start', paddingTop: 72 }]} pointerEvents="none"><Text style={s.msg}>{msg}</Text></View> : null}
       {aviso ? <View style={s.centro} pointerEvents="none"><Text style={s.aviso}>{aviso}</Text></View> : null}
 
-      {ui && !pip && !travado && !noMpv ? (
+      {ui && !pip && !travado && !noMpv && painel !== 'sinc' ? (
         <>
           <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.7)', 'transparent']} style={[s.grad, { top: 0 }]} />
           <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.85)']} style={[s.grad, { bottom: 0, height: 150 }]} />
@@ -823,18 +1043,31 @@ export default function Player() {
       ) : null}
 
       {pulo ? (
-        <Pressable onPress={() => { player.currentTime = pulo.ate; setPos(pulo.ate); }} style={[s.pularAb, ui && { bottom: 96 }]} testID="pular-abertura">
-          <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
-          <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
-        </Pressable>
+        <View style={[s.pularAb, ui && { bottom: 96 }]}>
+          <Pressable onPress={fazerPulo} style={s.pularAbBtn} testID="pular-abertura">
+            <Ionicons name="play-skip-forward" size={14} color="#0B0B0C" />
+            <Text style={s.pularAbTxt}>{pulo.tipo === 'resumo' ? 'Pular resumo' : 'Pular abertura'}</Text>
+            {ehPC ? <Text style={s.pularAbTecla}>S</Text> : null}
+          </Pressable>
+          <View style={s.pularAbDiv} />
+          <Pressable onPress={ignorarPulo} hitSlop={{ top: 8, bottom: 8, right: 8 }} style={s.pularAbX} accessibilityLabel="Ignorar (marca errada)" testID="ignorar-abertura">
+            <Ionicons name="close" size={15} color="rgba(11,11,12,0.45)" />
+          </Pressable>
+        </View>
+      ) : null}
+      {avisoPulo && !pip ? (
+        <View style={[s.avisoPulo, ui && { bottom: 96 }]}>
+          <Text style={s.avisoPuloTxt}>{avisoPulo === 'resumo' ? 'Pular resumo' : 'Pular abertura'} oculto neste episódio</Text>
+          <Pressable onPress={desfazerIgnorar} hitSlop={8}><Text style={s.avisoPuloBtn}>Desfazer</Text></Pressable>
+        </View>
       ) : null}
       {cardProx === 'mostrar' && prox && !painel && !pip ? (
         <View style={s.card}>
           <Text style={s.cardRot}>PRÓXIMO EPISÓDIO</Text>
           <Text style={s.cardTit} numberOfLines={1}>{prox.sub}</Text>
-          <Text style={s.cardSub}>{dur - pos > 60 ? 'Créditos a seguir' : `Começa em ${Math.ceil(dur - pos)} s`}</Text>
+          <Text style={s.cardSub}>{autoProx ? `Começa em ${contagem(dur - pos)}` : 'Créditos a seguir'}</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { if (lista && faixa) { marcarVisto(lista.id, faixa.url); marcarVistoG(chaveFaixa(faixa)); } setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
+            <Pressable style={[s.cardBtn, { backgroundColor: '#FFF' }]} onPress={() => { logInfo('proximo', `Assistir agora (faltavam ${Math.round(dur - pos)} s)`); if (lista && faixa) terminou(faixa); setFaixa(avancar(1)); }}><Text style={[s.cardBtnTxt, { color: '#0B0B0C' }]}>Assistir agora</Text></Pressable>
             <Pressable style={s.cardBtn} onPress={() => setCardProx('fechado')}><Text style={s.cardBtnTxt}>Ver créditos</Text></Pressable>
           </View>
         </View>
@@ -842,117 +1075,148 @@ export default function Player() {
 
 
       {painel === 'legendas' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 330 }]} onPress={() => {}}>
-            <Text style={s.painelTit}>Legendas</Text>
-            <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
-              <Text style={s.painelRot}>NO VÍDEO</Text>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, s.lgPainel, { right: 0, width: Math.min(360, larg * 0.5) }]}>
+            <View style={s.lgTopo}>
+              <Text style={s.painelTit}>Legendas</Text>
+              <Pressable onPress={() => setPainel('')} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={18} color="#FFF" /></Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ paddingBottom: 30 }} showsVerticalScrollIndicator={false}>
+              {/* idioma: desligada, as do próprio vídeo e a da internet */}
+              <Text style={s.painelRot}>IDIOMA</Text>
               <Opcao txt="Desligada" on={!legExt && !player.subtitleTrack} onPress={() => legendaEmbutida(null)} />
               {((player.availableSubtitleTracks || []) as any[]).map((t, i) => (
                 <Opcao key={i} txt={t.label || t.language || `Legenda ${i + 1}`} on={!legExt && player.subtitleTrack?.id === t.id && player.subtitleTrack?.label === t.label} onPress={() => legendaEmbutida(t)} />
               ))}
-              {!((player.availableSubtitleTracks || []) as any[]).length ? <Text style={s.painelVazio}>Este vídeo não traz legendas próprias.</Text> : null}
+              {legExt ? (
+                <View style={[s.opcao, s.lgAtiva]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.opcaoTxt, { color: '#FFF', fontFamily: FONTE.textoForte }]}>Português · internet</Text>
+                    <Text style={s.lgVersao} numberOfLines={1}>{legExt.nome}</Text>
+                  </View>
+                  <Ionicons name="checkmark" size={16} color="#FFF" />
+                </View>
+              ) : guardada ? (
+                <Pressable style={[s.opcao, s.lgReligar]} onPress={religar} testID="religar-legenda">
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.opcaoTxt, { color: '#FFF' }]}>Português · internet</Text>
+                    <Text style={s.lgVersao} numberOfLines={1}>Ligar de novo · sincronizada{guardada.atraso ? ` (${guardada.atraso > 0 ? '+' : '−'}${Math.abs(guardada.atraso).toFixed(1).replace('.', ',')} s)` : ''}</Text>
+                  </View>
+                  <Ionicons name="refresh" size={15} color={COR.roxoClaro} />
+                </Pressable>
+              ) : busca.st === '' ? (
+                <Pressable style={s.buscarBtn} onPress={ativarAuto} testID="ativar-legenda">
+                  <Ionicons name="sparkles" size={15} color="#FFF" />
+                  <Text style={s.buscarTxt}>Português da internet</Text>
+                </Pressable>
+              ) : null}
 
-              <Text style={s.painelRot}>DA INTERNET · PORTUGUÊS</Text>
+              {/* sincronia: prévia ao vivo + ajuste fino + sincronizar pela fala */}
               {legExt ? (
                 <>
-                  {busca.st !== 'ok' ? <Opcao txt={legExt.nome} on onPress={() => {}} /> : null}
-                  <Pressable style={s.buscarBtn} onPress={() => setPainel('sinc')}>
-                    <Ionicons name="pulse" size={15} color="#FFF" />
-                    <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
-                  </Pressable>
-                  <Text style={s.painelVazio}>Fora de sincronia? Toque acima e escolha a fala que você acabou de ouvir. Se escorregar com o tempo, faça de novo mais adiante no episódio. Ajuste fino:</Text>
-                  <View style={s.sinc}>
-                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(-0.5)}><Text style={s.sincBtnTxt}>− 0,5 s</Text></Pressable>
-                    <Text style={s.sincVal}>{atraso === 0 && escala === 1 ? 'Sem ajuste' : 'Ajustada'}</Text>
-                    <Pressable style={s.sincBtn} onPress={() => ajustarAtraso(0.5)}><Text style={s.sincBtnTxt}>+ 0,5 s</Text></Pressable>
+                  <Text style={s.painelRot}>SINCRONIA</Text>
+                  <View style={s.lgCard}>
+                    <Text style={s.lgAgoraRot}>AGORA NA LEGENDA</Text>
+                    <Text style={[s.lgAgora, !fala && { color: COR.apagado }]} numberOfLines={2}>{fala ? fala.replace(/\n/g, ' ') : 'sem fala neste momento'}</Text>
+                    <View style={s.lgPasso}>
+                      {[-0.5, -0.1].map((d) => (
+                        <Pressable key={d} style={({ pressed }) => [s.lgPassoBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(d)} testID={`sinc${d}`}><Text style={s.lgPassoTxt}>{d === -0.5 ? '−0,5' : '−0,1'}</Text></Pressable>
+                      ))}
+                      <Animated.View style={[s.lgValor, { transform: [{ scale: pulso.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }]}>
+                        <Text style={[s.sincVal, atraso !== 0 && { color: COR.roxoClaro }]} testID="sinc-valor">{atraso === 0 ? '0,0 s' : `${atraso > 0 ? '+' : '−'}${Math.abs(atraso).toFixed(1).replace('.', ',')} s`}</Text>
+                        <Text style={s.sincSub}>{atraso === 0 ? 'sem ajuste' : 'ajuste da legenda'}</Text>
+                      </Animated.View>
+                      {[0.1, 0.5].map((d) => (
+                        <Pressable key={d} style={({ pressed }) => [s.lgPassoBtn, pressed && s.sincBtnOn]} onPress={() => ajustarAtraso(d)} testID={`sinc+${d}`}><Text style={s.lgPassoTxt}>{d === 0.1 ? '+0,1' : '+0,5'}</Text></Pressable>
+                      ))}
+                    </View>
+                    <Text style={s.lgDica}>Aparece cedo demais? <Text style={{ color: '#FFF' }}>+</Text>   ·   tarde demais? <Text style={{ color: '#FFF' }}>−</Text></Text>
+                    <View style={s.lgAcoes}>
+                      <Pressable style={[s.buscarBtn, { flex: 1, marginTop: 0 }]} onPress={() => setPainel('sinc')} testID="abrir-sinc">
+                        <Ionicons name="pulse" size={15} color="#FFF" />
+                        <Text style={s.buscarTxt}>Sincronizar pela fala</Text>
+                      </Pressable>
+                      {atraso !== 0 || escala !== 1 ? (
+                        <Pressable style={s.lgZerar} onPress={() => ajustarAtraso(null)} testID="sinc-zerar" accessibilityLabel="Voltar ao original"><Ionicons name="refresh" size={16} color="#FFF" /></Pressable>
+                      ) : null}
+                    </View>
+                    <View style={s.lgChips}>
+                      <View style={[s.lgChip, escala !== 1 && { backgroundColor: 'rgba(124,92,255,0.18)' }]}>
+                        <Ionicons name="speedometer-outline" size={12} color={escala !== 1 ? COR.roxoClaro : COR.mudo} />
+                        <Text style={[s.lgChipTxt, escala !== 1 && { color: COR.roxoClaro }]}>{escala === 1 ? 'Velocidade original' : `Velocidade corrigida · ${nomeRazao(escala)}`}</Text>
+                      </View>
+                    </View>
                   </View>
-                  <Text style={s.painelVazio}>"+" se a legenda aparece antes da fala, "−" se aparece depois.</Text>
                 </>
               ) : null}
-              {busca.st === '' ? (
-                legExt ? (
-                  <Pressable style={[s.buscarBtn, { backgroundColor: COR.superficie2 }]} onPress={procurarLegendas}>
-                    <Ionicons name="list" size={15} color="#FFF" />
-                    <Text style={s.buscarTxt}>Ver outras versões</Text>
-                  </Pressable>
-                ) : (
-                  <>
-                    <Pressable style={s.buscarBtn} onPress={ativarAuto}>
-                      <Ionicons name="sparkles" size={15} color="#FFF" />
-                      <Text style={s.buscarTxt}>Ativar legenda em português</Text>
-                    </Pressable>
-                    <Text style={s.painelVazio}>Escolhe sozinha a versão que encaixa neste {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
-                    <Pressable onPress={procurarLegendas} hitSlop={8}><Text style={[s.painelVazio, { color: COR.roxoClaro, marginTop: 10 }]}>Prefiro escolher a versão</Text></Pressable>
-                  </>
-                )
-              ) : busca.st === 'buscando' ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>{busca.passo || 'Procurando…'}</Text></View>
+
+              {/* versões */}
+              {busca.st === 'buscando' ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14 }}><ActivityIndicator color="#FFF" /><Text style={s.painelVazio}>{busca.passo || 'Procurando…'}</Text></View>
               ) : busca.st === 'erro' ? (
                 <>
                   <Text style={s.painelVazio}>{busca.erro}</Text>
                   <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Tentar de novo</Text></Pressable>
                 </>
-              ) : !busca.itens.length ? (
+              ) : busca.st === 'ok' && !busca.itens.length ? (
                 <>
-                  <Text style={s.painelVazio}>Nenhuma legenda em português encontrada para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
+                  <Text style={s.painelVazio}>Nenhuma legenda em português para este {faixa?.tipo === 'episode' ? 'episódio' : 'filme'}.</Text>
                   {busca.diag ? <Text style={[s.painelVazio, { fontSize: 9.5, opacity: 0.7 }]} selectable>{busca.diag}</Text> : null}
                   <Pressable style={s.buscarBtn} onPress={procurarLegendas}><Text style={s.buscarTxt}>Buscar de novo</Text></Pressable>
                 </>
-              ) : (
+              ) : busca.st === 'ok' ? (
                 <>
-                  <Text style={s.painelVazio}>Escolha a versão. Se ficar fora de sincronia, tente outra ou ajuste.</Text>
+                  <Text style={s.painelRot}>VERSÕES · {busca.itens.length}</Text>
                   {busca.itens.map((o) => (
                     <Pressable key={o.id} onPress={() => usarLegenda(o)} disabled={!!busca.baixando} style={[s.legOp, legExt?.id === o.id && { borderColor: COR.roxo }]}>
                       <View style={{ flex: 1 }}>
+                        <View style={s.legChips}>
+                          <Text style={[s.legChip, o.lang === 'pt-BR' ? s.legChipBr : null]}>{o.lang === 'pt-BR' ? 'PT-BR' : 'PT'}</Text>
+                          <Text style={s.legChip}>{o.id.startsWith('os:') ? 'OpenSubtitles' : 'SubDL'}</Text>
+                          {o.exato ? <Text style={[s.legChip, s.legChipBr]}>Feita para este arquivo</Text> : null}
+                          {o.pacote ? <Text style={s.legChip}>Temporada completa</Text> : null}
+                        </View>
                         <Text style={s.legOpTxt} numberOfLines={2}>{o.nome}</Text>
-                        <Text style={s.legOpSub}>{o.lang === 'pt-BR' ? 'Português (Brasil)' : 'Português'}{o.pacote ? ' · temporada completa' : ''}</Text>
                       </View>
                       {busca.baixando === o.id ? <ActivityIndicator color="#FFF" size="small" /> : legExt?.id === o.id ? <Ionicons name="checkmark" size={16} color="#FFF" /> : null}
                     </Pressable>
                   ))}
                 </>
+              ) : (
+                <Pressable onPress={procurarLegendas} style={s.lgLink} hitSlop={6} testID="ver-versoes">
+                  <Ionicons name="list" size={14} color={COR.roxoClaro} />
+                  <Text style={s.lgLinkTxt}>{legExt ? 'Trocar de versão' : 'Escolher a versão'}</Text>
+                  <Ionicons name="chevron-forward" size={14} color={COR.roxoClaro} />
+                </Pressable>
               )}
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       ) : null}
 
       {painel === 'vel' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 260 }]} onPress={() => {}}>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, { right: 0, width: 260 }]}>
             <Text style={s.painelTit}>Velocidade</Text>
             <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: 30 }}>
               {VELS.map((n) => <Opcao key={n} txt={n === 1 ? 'Normal' : `${String(n).replace('.', ',')}×`} on={vel === n} onPress={() => escolherVel(n)} />)}
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       ) : null}
       {painel === 'sinc' && legExt ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { right: 0, width: 360 }]} onPress={() => {}}>
-            <Text style={s.painelTit}>Sincronizar</Text>
-            <Text style={s.painelVazio}>Deixe o vídeo rodando. Quando ouvir uma fala, toque nela aqui.</Text>
-            <FlatList
-              data={legExt.cues}
-              keyExtractor={(_, i) => String(i)}
-              initialScrollIndex={idxAgora()}
-              getItemLayout={(_, i) => ({ length: 58, offset: 58 * i, index: i })}
-              contentContainerStyle={{ gap: 0, paddingTop: 10, paddingBottom: 30 }}
-              renderItem={({ item: c }) => (
-                <Pressable onPress={() => sincronizarCom(c[0])} style={s.falaLinha}>
-                  <Text style={s.falaTempo}>{tempo(c[0])}</Text>
-                  <Text style={s.falaTxt} numberOfLines={2}>{c[2].replace(/\n/g, ' ')}</Text>
-                </Pressable>
-              )}
-            />
-          </Pressable>
-        </Pressable>
+        <JanelaSinc player={player} cues={legExt.cues} pts={pontos.current} atraso={atraso} escala={escala} largura={Math.min(640, larg - 32)} linhas={alt < 480 ? 3 : 5} onEscolher={sincronizarCom} onFechar={() => setPainel('legendas')} />
       ) : null}
 
       {painel === 'lista' ? (
-        <Pressable style={s.veu} onPress={() => setPainel('')}>
-          <Pressable style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]} onPress={() => {}}>
+        <View style={s.veu}>
+          {/* fundo que fecha: irmão do painel (dentro de um Pressable a lista rolava com dificuldade) */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPainel('')} />
+          <View style={[s.painel, { left: 0, width: live ? 310 : Math.min(460, larg * 0.48) }]}>
             <Text style={s.painelRot}>{live ? `${(faixa?.sub || 'CANAIS').toUpperCase()} · ${todas().length}` : `TEMPORADA ${faixa?.temporada} · ${todas().length} EPISÓDIOS`}</Text>
             <FlatList
               data={todas()}
@@ -990,8 +1254,8 @@ export default function Player() {
                 );
               }}
             />
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       ) : null}
     </View>
   );
@@ -1021,6 +1285,63 @@ function Pilula({ icone, txt, onPress, direita }: { icone: keyof typeof Ionicons
     </Pressable>
   );
 }
+/** Sincronizar pela fala: faixa sobre o vídeo com as falas de 2 min antes até 1 min depois, aberta na de agora.
+ * A lista não anda sozinha (dá para rolar para trás quando a legenda está muito atrasada); só o destaque acompanha. */
+const ALT_FALA = 50;
+function JanelaSinc({ player, cues, pts, atraso, escala, largura, linhas: n, onEscolher, onFechar }: { player: any; cues: Cue[]; pts: [number, number][]; atraso: number; escala: number; largura: number; linhas: number; onEscolher: (c: number) => void; onFechar: () => void }) {
+  const agoraT = () => tempoLegenda(player.currentTime || 0, pts, escala, atraso);
+  const [t, setT] = useState(agoraT);
+  useEffect(() => { const id = setInterval(() => setT(agoraT()), 250); return () => clearInterval(id); }, [player, pts, atraso, escala]); // eslint-disable-line react-hooks/exhaustive-deps
+  // janela fixa ao abrir
+  const [faixa] = useState(() => {
+    const t0 = agoraT();
+    let ini = cues.findIndex((x) => x[1] >= t0 - 120); if (ini < 0) ini = Math.max(0, cues.length - 1);
+    let fim = cues.findIndex((x) => x[0] > t0 + 60); if (fim < 0) fim = cues.length;
+    let atual = cues.findIndex((x) => x[1] >= t0); if (atual < 0) atual = cues.length - 1;
+    return { ini, itens: cues.slice(ini, Math.max(ini + 1, fim)), foco: Math.max(0, atual - ini - Math.floor(n / 2)) };
+  });
+  const atualIdx = cues.findIndex((x) => x[0] <= t && x[1] >= t);
+  return (
+    <View style={[s.jsCaixa, { width: largura, marginLeft: -largura / 2 }]} testID="janela-sinc">
+      <View style={s.jsTopo}>
+        <Ionicons name="pulse" size={15} color={COR.roxoClaro} />
+        <Text style={s.jsTit}>Toque na fala no instante em que ela começar</Text>
+        <Pressable onPress={onFechar} hitSlop={10} style={s.lgFechar} accessibilityLabel="Fechar"><Ionicons name="close" size={16} color="#FFF" /></Pressable>
+      </View>
+      <FlatList
+        data={faixa.itens}
+        style={{ height: ALT_FALA * n }}
+        keyExtractor={(_, k) => String(faixa.ini + k)}
+        initialScrollIndex={Math.min(faixa.foco, Math.max(0, faixa.itens.length - n))}
+        getItemLayout={(_, k) => ({ length: ALT_FALA, offset: ALT_FALA * k, index: k })}
+        showsVerticalScrollIndicator
+        renderItem={({ item: c, index: k }) => {
+          const agora = faixa.ini + k === atualIdx;
+          return (
+            <Pressable onPress={() => onEscolher(c[0])} style={({ pressed }) => [s.jsLinha, agora && s.jsLinhaAgora, pressed && { backgroundColor: COR.roxo }]}>
+              <Text style={[s.jsTxt, agora && { color: '#FFF' }]} numberOfLines={1}>{c[2].replace(/\n/g, ' ')}</Text>
+              {agora ? <Text style={s.jsSelo}>na legenda agora</Text> : null}
+            </Pressable>
+          );
+        }}
+      />
+      {n > 3 ? <Text style={s.jsDica}>Não achou a fala? Role a lista. O ajuste vale daqui para a frente.</Text> : null}
+    </View>
+  );
+}
+
+/** contagem do card do próximo episódio: 1:42 ou 42 s */
+function contagem(seg: number) {
+  const t = Math.max(0, Math.ceil(seg));
+  return t >= 60 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `${t} s`;
+}
+/** nome da correção de velocidade da legenda (quadros por segundo) */
+function nomeRazao(a: number) {
+  const r: [number, string][] = [[23.976 / 25, '23,976 → 25 q/s'], [25 / 23.976, '25 → 23,976 q/s'], [24 / 25, '24 → 25 q/s'], [25 / 24, '25 → 24 q/s'], [23.976 / 24, '23,976 → 24 q/s'], [24 / 23.976, '24 → 23,976 q/s']];
+  const m = r.find(([x]) => Math.abs(x - a) < 0.0005);
+  return m ? m[1] : `${a.toFixed(3).replace('.', ',')}×`;
+}
+
 function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[s.opcao, on && { backgroundColor: COR.roxo }]}>
@@ -1031,7 +1352,14 @@ function Opcao({ txt, on, onPress }: { txt: string; on: boolean; onPress: () => 
 }
 
 const s = StyleSheet.create({
-  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.95)' },
+  pularAb: { position: 'absolute', right: 22, bottom: 24, height: 38, borderRadius: 12, flexDirection: 'row', alignItems: 'stretch', backgroundColor: 'rgba(255,255,255,0.95)', overflow: 'hidden' },
+  pularAbBtn: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 14, paddingRight: 12 },
+  pularAbTecla: { fontFamily: FONTE.texto, fontSize: 11, color: 'rgba(11,11,12,0.4)', marginLeft: 2 },
+  pularAbDiv: { width: StyleSheet.hairlineWidth * 2, backgroundColor: 'rgba(0,0,0,0.15)', marginVertical: 0 },
+  pularAbX: { width: 34, alignItems: 'center', justifyContent: 'center' },
+  avisoPulo: { position: 'absolute', right: 22, bottom: 24, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12, backgroundColor: 'rgba(20,20,24,0.92)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.35)' },
+  avisoPuloTxt: { fontFamily: FONTE.texto, fontSize: 12.5, color: '#EEE' },
+  avisoPuloBtn: { fontFamily: FONTE.textoForte, fontSize: 12.5, color: COR.roxoClaro },
   pularAbTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#0B0B0C' },
   tela: { flex: 1, backgroundColor: '#000' },
   icones: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -1089,6 +1417,35 @@ const s = StyleSheet.create({
   voltarPip: { height: 38, paddingHorizontal: 18, marginTop: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF' },
   cardBtn: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   cardBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
+  lgPainel: { paddingTop: 14 },
+  lgTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 },
+  lgFechar: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  lgAtiva: { height: 52, backgroundColor: COR.roxo },
+  lgReligar: { height: 52, borderWidth: 1, borderColor: 'rgba(155,133,255,0.45)' },
+  lgVersao: { fontFamily: FONTE.texto, fontSize: 10.5, color: 'rgba(255,255,255,0.72)', marginTop: 2 },
+  lgCard: { marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: COR.superficie2, gap: 10 },
+  lgAgoraRot: { fontFamily: FONTE.titulo, fontSize: 9, letterSpacing: 0.6, color: COR.mudo },
+  lgAgora: { fontFamily: FONTE.textoForte, fontSize: 13, lineHeight: 18, color: '#FFF', marginTop: -6, minHeight: 36 },
+  lgPasso: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  lgPassoBtn: { width: 46, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.07)' },
+  lgPassoTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF', fontVariant: ['tabular-nums'] },
+  lgValor: { flex: 1, alignItems: 'center' },
+  lgDica: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, textAlign: 'center', marginTop: -2 },
+  lgAcoes: { flexDirection: 'row', gap: 8 },
+  lgZerar: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  lgChips: { flexDirection: 'row' },
+  lgChip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.06)' },
+  lgChipTxt: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo },
+  lgLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, alignSelf: 'flex-start' },
+  lgLinkTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: COR.roxoClaro },
+  jsCaixa: { position: 'absolute', left: '50%', bottom: 16, padding: 12, borderRadius: 16, backgroundColor: 'rgba(12,13,19,0.88)', gap: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)' },
+  jsTopo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  jsTit: { flex: 1, fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
+  jsLinha: { height: ALT_FALA - 6, marginBottom: 6, borderRadius: 11, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(255,255,255,0.05)', borderLeftWidth: 3, borderLeftColor: 'transparent' },
+  jsLinhaAgora: { backgroundColor: 'rgba(124,92,255,0.16)', borderLeftColor: COR.roxo },
+  jsTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 13, color: '#C9CED9' },
+  jsSelo: { fontFamily: FONTE.texto, fontSize: 10, color: COR.roxoClaro },
+  jsDica: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
   veu: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
   painel: { position: 'absolute', top: 0, bottom: 0, width: 300, backgroundColor: 'rgba(15,17,24,0.97)', paddingHorizontal: 16, paddingTop: 16 },
   painelTit: { fontFamily: FONTE.titulo, fontSize: 16, color: '#FFF' },
@@ -1101,12 +1458,16 @@ const s = StyleSheet.create({
   sinc: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
   sincBtn: { height: 34, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COR.superficie2 },
   sincBtnTxt: { fontFamily: FONTE.titulo, fontSize: 12, color: '#FFF' },
-  sincVal: { fontFamily: FONTE.textoForte, fontSize: 12.5, color: '#FFF' },
+  sincVal: { fontFamily: FONTE.titulo, fontSize: 15, color: '#FFF', fontVariant: ['tabular-nums'] },
+  sincSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 1 },
+  sincBtnOn: { backgroundColor: COR.roxo, transform: [{ scale: 0.94 }] },
   buscarBtn: { height: 40, borderRadius: 11, marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: COR.roxo },
   buscarTxt: { fontFamily: FONTE.titulo, fontSize: 12.5, color: '#FFF' },
   legOp: { minHeight: 48, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2, borderWidth: 1, borderColor: 'transparent' },
+  legChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 4 },
+  legChip: { fontFamily: FONTE.textoForte, fontSize: 10, color: '#D6D9E2', backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
+  legChipBr: { color: '#FFF', backgroundColor: COR.roxo },
   legOpTxt: { fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },
-  legOpSub: { fontFamily: FONTE.texto, fontSize: 10.5, color: COR.mudo, marginTop: 2 },
   falaLinha: { height: 52, marginBottom: 6, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COR.superficie2 },
   falaTempo: { width: 44, fontFamily: FONTE.titulo, fontSize: 10, color: COR.apagado },
   falaTxt: { flex: 1, fontFamily: FONTE.textoForte, fontSize: 12, color: '#FFF' },

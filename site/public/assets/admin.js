@@ -57,7 +57,7 @@ async function boot() {
 function entrar(user) {
   $('#who').textContent = user; show('panel');
   const h = location.hash.slice(1);
-  ir(['geral', 'aparelhos', 'listas', 'canais', 'assistidos', 'logs'].includes(h) ? h : 'geral');
+  ir(['geral', 'aparelhos', 'listas', 'canais', 'assistidos', 'logs', 'terminal'].includes(h) ? h : 'geral');
   carregarAparelhos();
 }
 $('#login-form').addEventListener('submit', async (e) => {
@@ -84,11 +84,12 @@ function ir(v) {
   else if (v === 'canais' && ch.pid) acompanharCelular(true);
   if (v === 'assistidos') carregarAssistidos();
   if (v === 'logs' && !carregado.logs) { carregado.logs = 1; carregarLogs(true); }
+  if (v === 'terminal') abrirTerminal();
   window.scrollTo(0, 0);
 }
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]');
-  if (g) { ir(g.dataset.go); return; }
+  if (g) { if (g.dataset.nivel != null) filtrarTerminal(g.dataset.nivel); ir(g.dataset.go); return; }
   if (e.target.closest('[data-refresh]')) atualizar();
 });
 function atualizar() {
@@ -147,9 +148,11 @@ function desenharAparelhos() {
     if (devFiltro === 'celular' && d.kind !== 'celular' && d.kind !== 'pc') return false;
     return !q || [nameOf(d), d.mac, d.model].join(' ').toLowerCase().includes(q);
   });
-  $('#dev-list').innerHTML = tabela('tbl-dev', ['Aparelho', 'Status', 'Agora', '#Listas', 'Backup', 'Alertas'], lista.map((d) => {
+  const todosMarc = lista.length > 0 && lista.every((d) => devSel.has(d.mac));
+  $('#dev-list').innerHTML = tabela('tbl-dev', ['☐', 'Aparelho', 'Status', 'Agora', '#Listas', 'Backup', 'Alertas'], lista.map((d) => {
     const alertas = [d.pending ? '<span class="badge info">restauração pendente</span>' : '', d.errors24 ? `<span class="badge bad">${d.errors24} erro(s) 24 h</span>` : '', d.adult_block ? '<span class="badge roxo">adulto bloqueado</span>' : ''].join('');
-    return `<tr class="click" data-mac="${esc(d.mac)}">
+    return `<tr class="click${devSel.has(d.mac) ? ' sel' : ''}" data-mac="${esc(d.mac)}">
+      <td class="ck"><input type="checkbox" class="dev-ck" aria-label="Selecionar ${esc(nameOf(d))}" ${devSel.has(d.mac) ? 'checked' : ''}></td>
       <td class="main"><div class="cel-dev"><span class="ic-dev">${icon(d.kind)}</span><span>${esc(nameOf(d))}<span class="sub mono">${esc(d.mac)}${d.model ? ' · ' + esc(d.model) : ''}</span></span></div></td>
       <td data-l="Status">${onlineBadge(d)}${isOnline(d) ? '' : `<span class="sub">visto ${ago(d.status_at || d.last_seen)}</span>`}</td>
       <td data-l="Agora" class="wrap full ${nowLine(d) ? '' : 'vazio'}">${nowLine(d, '<span class="muted">—</span>')}</td>
@@ -157,8 +160,41 @@ function desenharAparelhos() {
       <td data-l="Backup">${d.last_backup ? ago(d.last_backup) : '<span class="badge warn">nenhum</span>'}</td>
       <td data-l="Alertas" class="full ${alertas ? '' : 'vazio'}"><div class="chips">${alertas || '<span class="muted">—</span>'}</div></td></tr>`;
   }), devices.length ? 'Nenhum aparelho com esse filtro.' : 'Nenhum aparelho ainda. Abra o NexoTV na TV ou no celular para ele aparecer aqui.');
+  const th = $('#dev-list thead th');
+  if (th) { th.className = 'ck'; th.innerHTML = `<input type="checkbox" id="dev-ck-todos" aria-label="Selecionar todos os da lista" ${todosMarc ? 'checked' : ''}>`; }
+  devVisiveis = lista;
+  atualizarMassa();
 }
-$('#dev-list').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-mac]'); if (tr) openDev(devByMac(tr.dataset.mac)); });
+// ---------- seleção em massa ----------
+const devSel = new Set();
+let devVisiveis = [];
+function atualizarMassa() {
+  for (const m of [...devSel]) if (!devByMac(m)) devSel.delete(m); // aparelho já removido
+  $('#dev-massa').hidden = !devSel.size;
+  $('#dev-sel-n').textContent = `${devSel.size} selecionado(s)`;
+}
+$('#dev-list').addEventListener('change', (e) => {
+  if (e.target.id === 'dev-ck-todos') { devVisiveis.forEach((d) => (e.target.checked ? devSel.add(d.mac) : devSel.delete(d.mac))); desenharAparelhos(); return; }
+  const tr = e.target.closest('tr[data-mac]');
+  if (!tr || !e.target.classList.contains('dev-ck')) return;
+  if (e.target.checked) devSel.add(tr.dataset.mac); else devSel.delete(tr.dataset.mac);
+  tr.classList.toggle('sel', e.target.checked);
+  const t = $('#dev-ck-todos'); if (t) t.checked = devVisiveis.length > 0 && devVisiveis.every((d) => devSel.has(d.mac));
+  atualizarMassa();
+});
+$('#dev-sel-limpar').addEventListener('click', () => { devSel.clear(); desenharAparelhos(); });
+$('#dev-sel-vazios').addEventListener('click', () => { devices.filter((d) => !isOnline(d) && !d.lists).forEach((d) => devSel.add(d.mac)); desenharAparelhos(); });
+$('#dev-sel-del').addEventListener('click', async () => {
+  const macs = [...devSel];
+  if (!macs.length) return;
+  const nomes = macs.slice(0, 5).map((m) => nameOf(devByMac(m) || { mac: m, kind: 'tv' })).join(', ') + (macs.length > 5 ? ` e mais ${macs.length - 5}` : '');
+  if (!confirm(`Remover ${macs.length} aparelho(s) com todas as listas e backups?\n\n${nomes}\n\nNão dá para desfazer.`)) return;
+  const b = $('#dev-sel-del'); b.disabled = true;
+  try { const r = await api('POST', null, { action: 'devicedelmany', macs }); devSel.clear(); aviso(`${r.removed} aparelho(s) removido(s).`, 'ok'); await carregarAparelhos(); carregado.listas = 0; }
+  catch (err) { aviso(err.message, 'err'); }
+  finally { b.disabled = false; }
+});
+$('#dev-list').addEventListener('click', (e) => { if (e.target.closest('.ck')) return; const tr = e.target.closest('tr[data-mac]'); if (tr) openDev(devByMac(tr.dataset.mac)); });
 $('#dev-q').addEventListener('input', (e) => { devBusca = e.target.value; desenharAparelhos(); });
 seg($('#dev-f'), (f) => { devFiltro = f; desenharAparelhos(); });
 // atualiza sozinho enquanto a página estiver aberta
@@ -168,15 +204,16 @@ setInterval(() => { if (!document.hidden && !$('#view-panel').hidden && !$('#dlg
 async function carregarGeral() {
   try {
     const o = await api('GET', { action: 'overview' });
-    const k = (b, s, small, go, cls = '') => `<button class="kpi" type="button" data-go="${go}"><b>${b}</b><span>${s}</span>${small ? `<small class="${cls}">${small}</small>` : ''}</button>`;
+    const k = (b, s, small, go, cls = '') => `<button class="kpi" type="button" data-go="${go}"${go === 'terminal' ? ' data-nivel="erro"' : ''}><b>${b}</b><span>${s}</span>${small ? `<small class="${cls}">${small}</small>` : ''}</button>`;
     $('#kpis').innerHTML = k(o.aparelhos, 'Aparelhos', `${o.online} online agora`, 'aparelhos', o.online ? 'good' : '')
       + k(o.listas, 'Listas', o.vencendo ? `${o.vencendo} vencendo em 7 dias` : 'nenhuma vencendo', 'listas', o.vencendo ? 'warn' : '')
-      + k(o.erros24, 'Erros em 24 h', 'enviados pelos aparelhos', 'logs', o.erros24 ? 'bad' : '')
+      + k(o.erros24, 'Erros em 24 h', o.erros24 ? 'abrir o terminal' : 'nenhum erro registrado', 'terminal', o.erros24 ? 'bad' : '')
       + k(o.ocultos, 'Canais ocultos', o.acessosErrados ? `${o.acessosErrados} senha(s) errada(s) no painel (7 dias)` : 'teste e oculte canais fora', o.acessosErrados ? 'canais' : 'canais', o.acessosErrados ? 'bad' : '')
       + k(o.assistindo ?? 0, 'Assistindo agora', o.assistindo ? 'com vídeo tocando' : 'nenhum vídeo tocando', 'assistidos', o.assistindo ? 'good' : '')
       + k(o.minutos24 ? fmtDur(o.minutos24 * 60) : '0 min', 'Assistido em 24 h', 'somando todos os aparelhos', 'assistidos');
     $('#nav-li').textContent = o.listas || '';
     $('#nav-ca').textContent = o.ocultos || '';
+    $('#nav-te').textContent = o.erros24 || ''; $('#nav-te').classList.toggle('alerta', !!o.erros24);
     $('#ov-sub').textContent = `${o.aparelhos} aparelho(s), ${o.online} online · atualizado agora`;
   } catch { /* sem resumo */ }
   desenharAgora();
@@ -198,7 +235,8 @@ function desenharAgora() {
   for (const d of devices) {
     if (d.errors24) att.push({ d, cls: 'bad', t: `${d.errors24} erro(s) nas últimas 24 h`, tab: 'diag' });
     if (d.pending) att.push({ d, cls: 'warn', t: 'Restauração pendente', tab: 'backups' });
-    if (!d.last_backup && d.lists) att.push({ d, cls: 'warn', t: 'Ainda sem backup', tab: 'backups' });
+    // aparelho novo ainda não teve motivo para mandar backup: só avisa depois de 2 dias
+    if (!d.last_backup && d.lists && Date.now() / 1000 - (d.created_at || 0) > 2 * 86400) att.push({ d, cls: 'warn', t: 'Sem backup há mais de 2 dias', tab: 'backups' });
   }
   for (const x of venc) att.push({ lista: x, cls: x.c, t: x.t });
   $('#ov-att').innerHTML = att.length ? att.slice(0, 8).map((a) => a.d
@@ -461,18 +499,18 @@ async function carregarListas(refresh) {
         const dl = daysLeft(x.exp);
         vence = `<span class="badge ${dl.c}">${dl.t}</span>${x.exp ? `<span class="sub">${fmtData(x.exp)}</span>` : ''}`;
         // em uso: o que o provedor informa ou, se for mais, quantos aparelhos estão tocando esta lista pelo NexoTV agora
-        const nossos = x.itens.reduce((n, i) => n + (i.tocando || 0), 0);
-        const uso = Math.max(x.active || 0, nossos);
+        // em uso: telas abertas pelo NexoTV agora (o "em uso" do servidor fica em 0 ou desatualizado em muitos provedores)
+        const uso = Math.max(0, ...x.itens.map((i) => i.emUso || 0));
         const max = x.max || 0, cheio = max && uso >= max;
-        con = `<span class="meter ${cheio ? 'cheio' : ''}" title="${nossos > (x.active || 0) ? `${nossos} assistindo agora pelo NexoTV (o servidor informa ${x.active || 0})` : 'Informado pelo servidor da lista'}"><i><u data-w="${max ? Math.min(100, (uso / max) * 100) : 0}"></u></i>${uso}/${max || '∞'}</span>`
-          + (nossos > (x.active || 0) ? `<span class="sub">${nossos} pelo NexoTV agora</span>` : '');
+        con = `<span class="meter ${cheio ? 'cheio' : ''}" title="Telas assistindo agora pelo NexoTV. O servidor da lista informava ${x.active || 0} na última consulta."><i><u data-w="${max ? Math.min(100, (uso / max) * 100) : 0}"></u></i>${uso}/${max || '∞'}</span>`
+          + ((x.active || 0) !== uso ? `<span class="sub">servidor informava ${x.active || 0}</span>` : '');
       } else if (x.error) vence = `<span class="badge bad">Erro</span><span class="sub err-txt">${esc(x.error)}</span>`;
       const aps = x.itens.map((i) => `<button class="chipx linkish" type="button" data-ap="${esc(i.mac)}">${esc(i.device)}</button>`).join('');
       return `<tr><td class="main">${esc(x.name)}<span class="sub">${x.type === 'xtream' ? 'Xtream' : 'M3U'}</span></td>
         <td data-l="Aparelhos" class="full"><div class="chips">${aps}</div></td>
         <td data-l="Servidor" class="mono">${esc(x.host || '—')}</td>
         <td data-l="Vencimento">${vence}</td><td data-l="Conexões">${con}</td>
-        <td class="full"><div class="acts">${x.canCheck ? `<button class="mini-btn" type="button" data-telas="${x.id}">Testar telas</button>` : ''}<button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
+        <td class="full"><div class="acts">${x.canCheck ? `<button class="mini-btn" type="button" data-telas="${x.id}">Testar telas</button>` : ''}<button class="mini-btn" type="button" data-canais="${x.id}">Canais</button><button class="mini-btn" type="button" data-adulto="${x.id}">Adulto</button><button class="mini-btn" type="button" data-editl="${x.id}">Editar</button><button class="mini-btn perigo" type="button" data-dell="${x.id}">Remover</button></div></td></tr>`;
     }), 'Nenhuma lista cadastrada. Use "+ Adicionar lista".');
     const last = Math.max(0, ...r.lists.map((x) => x.checked_at || 0));
     const nAp = new Set(r.lists.map((x) => x.mac)).size;
@@ -545,6 +583,7 @@ $('#exp-list').addEventListener('click', async (e) => {
   const bt = e.target.closest('[data-telas]');
   if (bt) return testarTelas(Number(bt.dataset.telas));
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.adulto) return abrirAdulto(listas.find((l) => String(l.id) === b.dataset.adulto));
   if (b.dataset.ap) return openDev(devByMac(b.dataset.ap), 'listas');
   if (b.dataset.canais) { ir('canais'); await preencherListasCanais(); $('#ch-lista').value = b.dataset.canais; abaCanais('teste'); carregarCanais(); return; }
   const x = listas.find((l) => String(l.id) === (b.dataset.editl || b.dataset.dell)); if (!x) return;
@@ -552,6 +591,60 @@ $('#exp-list').addEventListener('click', async (e) => {
   try { const r = await api('GET', { action: 'backups', mac: x.mac }); const l = r.lists.find((i) => i.id === x.id); if (l) abrirLista(l, x.mac); }
   catch (err) { aviso(err.message, 'err'); }
 });
+
+// ---------- Listas > Adulto: o que os apps escondem sozinhos + bloqueio rápido do que escapou ----------
+const ad = { pid: 0, sig: '', tipo: 'live', tipos: null, nome: '' };
+const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+async function abrirAdulto(x) {
+  if (!x) return;
+  Object.assign(ad, { pid: x.id, sig: '', tipo: 'live', tipos: null, nome: x.name });
+  $('#ad-tit').textContent = `Conteúdo adulto · ${x.name}`;
+  $$('#ad-tipos button').forEach((b) => b.classList.toggle('on', b.dataset.t === 'live'));
+  $('#ad-corpo').innerHTML = '<p class="muted">Consultando as categorias no servidor da lista…</p>';
+  $('#dlg-adulto').showModal();
+  try { const r = await api('GET', { action: 'listcats', pid: x.id }); ad.sig = r.sig; ad.tipos = r.tipos; desenharAdulto(); }
+  catch (err) { $('#ad-corpo').innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`; }
+}
+function desenharAdulto() {
+  const cats = (ad.tipos && ad.tipos[ad.tipo]) || [];
+  const quem = (c) => c.cel && c.tv ? 'Celular, PC e TV' : c.cel ? 'Só celular e PC' : 'Só TV';
+  const auto = cats.filter((c) => c.cel || c.tv);
+  const bloq = cats.filter((c) => c.bloq && !c.cel && !c.tv);
+  const sus = cats.filter((c) => c.sus && !c.cel && !c.tv && !c.bloq);
+  const linha = (c, acao) => `<div class="ad-l"><span class="ad-n">${esc(c.nome)}</span>${acao}</div>`;
+  const btn = (c, on) => `<button class="mini-btn ${on ? 'perigo' : ''}" type="button" data-cat="${esc(c.id)}" data-on="${on ? 1 : 0}">${on ? 'Bloquear' : 'Desbloquear'}</button>`;
+  const bloco = (tit, sub, itens, fn, vazio) => `<div class="ad-b"><h3>${tit} <span class="tab-n">${itens.length}</span></h3><p class="muted small">${sub}</p>${itens.length ? itens.map(fn).join('') : `<p class="muted small ad-vazio">${vazio}</p>`}</div>`;
+  $('#ad-corpo').innerHTML = !cats.length ? '<p class="muted">Nenhuma categoria deste tipo na lista.</p>'
+    : bloco('Escondidas sozinhas pelos apps', 'Somem quando "ocultar adulto" está ligado no aparelho ou o bloqueio de adulto do painel está ativo nele.', auto,
+        (c) => linha(c, `<span class="badge ${c.cel && c.tv ? 'ok' : 'warn'}">${quem(c)}</span>`), 'Nenhuma categoria com nome de adulto.')
+    + bloco('Bloqueadas no painel', 'Somem de todos os aparelhos com esta lista, sempre.', bloq, (c) => linha(c, btn(c, false)), 'Nada bloqueado aqui.')
+    + bloco('Podem ter escapado', 'O nome lembra conteúdo adulto, mas nenhum app esconde sozinho. Confira e bloqueie se for.', sus, (c) => linha(c, btn(c, true)), 'Nada suspeito.')
+    + `<details class="ad-todas"><summary>Bloquear outra categoria (${cats.length})</summary><input class="inp" id="ad-busca" placeholder="Buscar categoria"><div id="ad-lista"></div></details>`;
+  desenharAdultoTodas();
+}
+function desenharAdultoTodas() {
+  const el = $('#ad-lista'); if (!el) return;
+  const t = semAcento($('#ad-busca').value || '');
+  const cats = ((ad.tipos && ad.tipos[ad.tipo]) || []).filter((c) => !c.cel && !c.tv && (!t || semAcento(c.nome).includes(t))).slice(0, 80);
+  el.innerHTML = cats.map((c) => `<div class="ad-l"><span class="ad-n">${esc(c.nome)}</span><button class="mini-btn ${c.bloq ? '' : 'perigo'}" type="button" data-cat="${esc(c.id)}" data-on="${c.bloq ? 0 : 1}">${c.bloq ? 'Desbloquear' : 'Bloquear'}</button></div>`).join('') || '<p class="muted small">Nada encontrado.</p>';
+}
+$('#ad-tipos').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b) return; ad.tipo = b.dataset.t; $$('#ad-tipos button').forEach((x) => x.classList.toggle('on', x === b)); desenharAdulto(); });
+$('#ad-corpo').addEventListener('input', (e) => { if (e.target.id === 'ad-busca') desenharAdultoTodas(); });
+$('#ad-corpo').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cat]'); if (!b) return;
+  const c = ad.tipos[ad.tipo].find((x) => String(x.id) === b.dataset.cat); if (!c) return;
+  const on = b.dataset.on === '1';
+  b.disabled = true;
+  try {
+    await api('POST', null, { action: 'catblock', sig: ad.sig, tipo: ad.tipo, cat_id: c.id, cat: c.nome, on });
+    c.bloq = on;
+    const aberto = $('.ad-todas') && $('.ad-todas').open, busca = $('#ad-busca') ? $('#ad-busca').value : '';
+    desenharAdulto();
+    if (aberto) { $('.ad-todas').open = true; $('#ad-busca').value = busca; desenharAdultoTodas(); }
+    aviso(on ? `"${c.nome}" bloqueada em todos os aparelhos da lista.` : `"${c.nome}" desbloqueada.`);
+  } catch (err) { aviso(err.message, 'err'); b.disabled = false; }
+});
+['#ad-fechar', '#ad-ok'].forEach((s) => $(s).addEventListener('click', () => $('#dlg-adulto').close()));
 
 // ---------- canais ----------
 function abaCanais(t) {
@@ -989,7 +1082,7 @@ function grafico(w, dias) {
     barras += `<div class="bar${seg ? '' : ' zero'}" title="${esc(rotuloDia(dia, w.hoje))}: ${esc(tempoVisto(seg))}"><span class="bar-v">${seg && dias <= 14 ? esc(tempoVisto(seg)) : ''}</span><i data-h="${Math.max(seg ? 3 : 0, Math.round((seg / max) * 100))}"></i><em>${esc(rot)}</em></div>`;
   }
   const total = w.porDia.reduce((a, x) => a + x.seg, 0);
-  return total ? `<div class="chart c${dias > 31 ? 'l' : dias > 7 ? 'm' : 's'}">${barras}</div>` : '<p class="empty">Nada assistido nesse período.</p>';
+  return total || w.porDia.length ? `<div class="chart c${dias > 31 ? 'l' : dias > 7 ? 'm' : 's'}">${barras}</div>` : '<p class="empty">Nada assistido nesse período.</p>';
 }
 function rankTitulos(topo) {
   if (!topo.length) return '<p class="empty">Nada assistido nesse período.</p>';
@@ -1157,6 +1250,9 @@ function preencherFiltroLogs() {
   const v = $('#log-dev').value;
   $('#log-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
   $('#log-dev').value = v;
+  const vt = $('#term-dev').value;
+  $('#term-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
+  $('#term-dev').value = vt;
   const va = $('#as-dev').value;
   $('#as-dev').innerHTML = '<option value="">Todos os aparelhos</option>' + devices.map((d) => `<option value="${esc(d.mac)}">${esc(nameOf(d))}</option>`).join('');
   $('#as-dev').value = va;
@@ -1214,6 +1310,79 @@ $('#logout-all').addEventListener('click', async () => {
   if (!confirm('Encerrar o acesso ao painel em todos os aparelhos (inclusive este)?')) return;
   await api('POST', null, { action: 'logoutall' }).catch(() => {});
   show('login');
+});
+
+// ---------- terminal ----------
+// Linhas do term_log (apps + site). Ao vivo: pergunta só as novas a cada 4 s enquanto a tela está aberta.
+const term = { linhas: [], ult: 0, prim: 0, nivel: '', origem: '', vivo: true, timer: 0, carregando: false };
+const ORIG_T = { android: 'celular', pc: 'pc', tv: 'tv', site: 'site', app: 'app' };
+const NV_T = { erro: 'ERRO', aviso: 'AVISO', info: 'INFO' };
+const hora = (t) => new Date(t * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(',', '');
+function filtrarTerminal(n) {
+  term.nivel = n || '';
+  $$('#term-n button').forEach((b) => b.classList.toggle('on', b.dataset.f === term.nivel));
+  term.linhas = []; term.ult = term.prim = 0;
+}
+function paramsTerm() {
+  const p = { action: 'terminal' };
+  if (term.nivel) p.nivel = term.nivel;
+  if (term.origem) p.origem = term.origem;
+  if ($('#term-dev').value) p.mac = $('#term-dev').value;
+  if ($('#term-q').value.trim()) p.q = $('#term-q').value.trim();
+  return p;
+}
+const ctxTxt = (c) => { if (!c) return ''; try { return JSON.stringify(JSON.parse(c), null, 1).replace(/^\{\n?|\n?\}$/g, '').replace(/\n\s*/g, ' · '); } catch { return c; } };
+const linhaTerm = (x) => `<div class="term-l ${x.nivel}" data-id="${x.id}"><time>${hora(x.at)}</time><span class="nv">${NV_T[x.nivel] || x.nivel}</span><span class="or">${esc(ORIG_T[x.origem] || x.origem)}</span><span class="ap">${esc(x.aparelho || '')}</span><span class="tx">${x.cat ? `<b>[${esc(x.cat)}]</b> ` : ''}${esc(x.msg)}${x.ctx ? `<span class="term-ctx">${esc(ctxTxt(x.ctx))}</span>` : ''}</span></div>`;
+function desenharTerm(rolar) {
+  const box = $('#term'), noFim = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  $('#term-l').innerHTML = term.linhas.length ? term.linhas.map(linhaTerm).join('') : '<p class="term-vazio">$ nada registrado com esse filtro ainda.</p>';
+  if (rolar || noFim) box.scrollTop = box.scrollHeight;
+}
+async function puxarTerm(modo) {
+  if (term.carregando) return; term.carregando = true;
+  const p = paramsTerm();
+  if (modo === 'novas' && term.ult) p.depois = term.ult;
+  if (modo === 'antigas') p.antes = term.prim;
+  try {
+    const r = await api('GET', p);
+    if (modo === 'antigas') { term.linhas = r.linhas.concat(term.linhas); $('#term-mais').hidden = !r.mais; }
+    else if (modo === 'novas' && term.ult) term.linhas = term.linhas.concat(r.linhas).slice(-2000);
+    else { term.linhas = r.linhas; $('#term-mais').hidden = !r.mais; }
+    if (term.linhas.length) { term.ult = term.linhas[term.linhas.length - 1].id; term.prim = term.linhas[0].id; }
+    $('#term-sub').textContent = `${r.erros24} erro(s) e ${r.avisos24} aviso(s) nas últimas 24 h · ${term.vivo ? 'ao vivo' : 'pausado'}`;
+    if (modo !== 'antigas') desenharTerm(modo === 'tudo'); else { const box = $('#term'), h = box.scrollHeight; desenharTerm(false); box.scrollTop = box.scrollHeight - h; }
+  } catch (err) { if (modo === 'tudo') $('#term-l').innerHTML = `<p class="term-vazio err-txt">${esc(err.message)}</p>`; }
+  term.carregando = false;
+}
+function abrirTerminal() {
+  puxarTerm(term.ult ? 'novas' : 'tudo');
+  clearInterval(term.timer);
+  term.timer = setInterval(() => {
+    if (viewAtual !== 'terminal') { clearInterval(term.timer); return; }
+    if (term.vivo && !document.hidden) puxarTerm('novas');
+  }, 4000);
+}
+const recarregarTerm = () => { term.linhas = []; term.ult = term.prim = 0; puxarTerm('tudo'); };
+seg($('#term-n'), (f) => { term.nivel = f; recarregarTerm(); });
+seg($('#term-o'), (f) => { term.origem = f; recarregarTerm(); });
+$('#term-dev').addEventListener('change', recarregarTerm);
+let tTerm;
+$('#term-q').addEventListener('input', () => { clearTimeout(tTerm); tTerm = setTimeout(recarregarTerm, 300); });
+$('#term-mais').addEventListener('click', () => puxarTerm('antigas'));
+$('#term-l').addEventListener('click', (e) => { const l = e.target.closest('.term-l'); if (l && !getSelection().toString()) l.classList.toggle('aberto'); });
+$('#term-vivo').addEventListener('click', () => {
+  term.vivo = !term.vivo; $('#term-vivo').textContent = term.vivo ? 'Pausar' : 'Ao vivo';
+  $('#term-sub').textContent = $('#term-sub').textContent.replace(/ao vivo|pausado/, term.vivo ? 'ao vivo' : 'pausado');
+  if (term.vivo) puxarTerm('novas');
+});
+$('#term-copiar').addEventListener('click', async () => {
+  if (!term.linhas.length) return aviso('Nada para copiar.');
+  const txt = term.linhas.map((x) => `${hora(x.at)} ${(NV_T[x.nivel] || x.nivel).padEnd(5)} ${(ORIG_T[x.origem] || x.origem).padEnd(7)} ${x.aparelho || '-'} ${x.cat ? `[${x.cat}] ` : ''}${x.msg}${x.ctx ? ` {${ctxTxt(x.ctx)}}` : ''}`).join('\n');
+  try { await navigator.clipboard.writeText(txt); aviso(`${term.linhas.length} linha(s) copiadas.`, 'ok'); } catch { aviso('Não deu para copiar neste navegador.', 'err'); }
+});
+$('#term-limpar').addEventListener('click', async () => {
+  if (!confirm('Apagar todas as linhas do terminal?')) return;
+  try { await api('POST', null, { action: 'clearterm' }); recarregarTerm(); aviso('Terminal limpo.', 'ok'); } catch (err) { aviso(err.message, 'err'); }
 });
 
 // a CSP não deixa usar style="" no HTML gerado: larguras das barras vêm de data-w

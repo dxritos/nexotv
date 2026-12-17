@@ -1,12 +1,15 @@
 // GET /api/legenda?mac&key&type=tv|movie&title=&s=&e=           -> { itens: [{ id, nome, lang }] } (busca no SubDL, em português)
 // GET /api/legenda?mac&key&baixar=<id>&s=&e=&formato=json|vtt    -> legenda pronta (json: { cues: [[ini, fim, texto]] } ou WebVTT)
 // A chave do SubDL fica no segredo SUBDL_KEY (o app nunca vê). Tudo fica no cache da Cloudflare (não gasta o banco D1).
+// &hash=<16 hex>&bytes=<tamanho>: "impressão digital" do arquivo de vídeo (calculada no aparelho). Com os segredos
+// OPENSUBTITLES_KEY (+ OPENSUBTITLES_USER / OPENSUBTITLES_PASS para a cota de downloads), busca no OpenSubtitles a legenda
+// feita para ESTE arquivo e põe primeiro na lista (exato: true). Sem os segredos, segue só com o SubDL.
 import { json, fail, deviceAuth } from '../../src/lib.js';
 import { cleanTitle, tmdbId } from './meta.js';
 
 const API = 'https://api.subdl.com/api/v1/subtitles';
 const DL = 'https://dl.subdl.com';
-const LANGS = 'BR_PT,PT';
+const LANGS = 'BR_PT'; // só português do Brasil
 const BUSCA_TTL = 3 * 86400;
 const ARQ_TTL = 30 * 86400;
 
@@ -16,8 +19,97 @@ export async function onRequestGet({ request, env, ctx }) {
   if (a.error) return a.error;
   if (!env.SUBDL_KEY) return fail('Legendas ainda não configuradas no site.', 503);
   const s = Math.max(0, Number(q.get('s')) || 0), e = Math.max(0, Number(q.get('e')) || 0);
+  if (q.get('baixar')?.startsWith('os:')) return baixarOs(env, q.get('baixar'), q.get('formato') === 'json' ? 'json' : 'vtt', ctx);
   if (q.get('baixar')) return baixar(env, q.get('baixar'), s, e, q.get('formato') === 'json' ? 'json' : 'vtt', ctx);
-  return buscar(env, q.get('type') === 'tv' ? 'tv' : 'movie', q.get('title') || '', s, e, ctx);
+  const resp = await buscar(env, q.get('type') === 'tv' ? 'tv' : 'movie', q.get('title') || '', s, e, ctx);
+  const hash = (q.get('hash') || '').toLowerCase();
+  if (!/^[0-9a-f]{16}$/.test(hash)) return resp;
+  // junta as legendas feitas para este arquivo (OpenSubtitles) na frente das do SubDL
+  const { itens: exatas, info } = await porHash(env, hash, ctx);
+  if (!resp.ok && !exatas.length) return resp;
+  let j = {};
+  if (resp.ok) { try { j = await resp.clone().json(); } catch { /* segue só com as exatas */ } }
+  const ex = new Set(exatas.map((x) => x.id));
+  return json({ ...j, itens: [...exatas, ...(j.itens || []).filter((x) => !ex.has(x.id))], hashInfo: info || undefined });
+}
+
+// ---------- OpenSubtitles pela impressão digital do arquivo ----------
+const OS = 'https://api.opensubtitles.com/api/v1';
+const osCab = (env, token) => ({ 'Api-Key': env.OPENSUBTITLES_KEY, 'User-Agent': 'NexoTV v1.0', accept: 'application/json', 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) });
+async function porHash(env, hash, ctx) {
+  if (!env.OPENSUBTITLES_KEY) return { itens: [], info: 'OpenSubtitles não configurado no site' };
+  const k = `h1|${hash}`;
+  const c = await doCache(k);
+  if (c) { try { return await c.json(); } catch { /* refaz */ } }
+  let out = { itens: [], info: '' };
+  try {
+    const u = `${OS}/subtitles?${new URLSearchParams({ moviehash: hash, languages: 'pt-br' })}`;
+    const r = await fetch(u, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return { itens: [], info: `OpenSubtitles respondeu ${r.status}` }; // erro: não guarda
+    const j = await r.json();
+    const lista = (Array.isArray(j?.data) ? j.data : []).filter((x) => x?.attributes?.moviehash_match && x.attributes.files?.[0]?.file_id);
+    out = {
+      itens: lista.slice(0, 4).map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100), lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', exato: true })),
+      info: lista.length ? '' : (Array.isArray(j?.data) && j.data.length ? `${j.data.length} legenda(s) parecida(s), nenhuma deste arquivo` : 'OpenSubtitles não conhece este arquivo'),
+    };
+  } catch { return { itens: [], info: 'OpenSubtitles não respondeu' }; }
+  guardar(ctx, k, json(out), out.itens.length ? BUSCA_TTL : 86400);
+  return out;
+}
+async function osPorEpisodio(env, type, tmdb, s, e) {
+  if (!env.OPENSUBTITLES_KEY || !tmdb) return { itens: [], info: '' };
+  const q = type === 'tv' ? { parent_tmdb_id: String(tmdb), ...(s ? { season_number: String(s) } : {}), ...(e ? { episode_number: String(e) } : {}) } : { tmdb_id: String(tmdb) };
+  try {
+    const r = await fetch(`${OS}/subtitles?${new URLSearchParams({ ...q, languages: 'pt-br' })}`, { headers: osCab(env), signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return { itens: [], info: `OpenSubtitles: ${r.status}` };
+    const j = await r.json();
+    const vistos = new Set();
+    const itens = (Array.isArray(j?.data) ? j.data : [])
+      .filter((x) => x?.attributes?.files?.[0]?.file_id)
+      // série: só o episódio certo (a API às vezes devolve outros da temporada)
+      .filter((x) => type !== 'tv' || !e || !x.attributes.feature_details?.episode_number || Number(x.attributes.feature_details.episode_number) === e)
+      .map((x) => ({ id: `os:${x.attributes.files[0].file_id}`, nome: String(x.attributes.release || x.attributes.files[0].file_name || 'Legenda').slice(0, 100), lang: x.attributes.language === 'pt-br' ? 'pt-BR' : 'pt', baixados: Number(x.attributes.download_count) || 0 }))
+      .filter((x) => (vistos.has(x.id) ? false : vistos.add(x.id)))
+      .sort((a, b) => (a.lang === b.lang ? b.baixados - a.baixados : a.lang === 'pt-BR' ? -1 : 1))
+      .slice(0, 6)
+      .map(({ baixados, ...x }) => x);
+    return { itens, info: `OpenSubtitles: ${itens.length} leg` };
+  } catch { return { itens: [], info: 'OpenSubtitles: sem resposta' }; }
+}
+
+// token de login (cota maior de downloads); fica 12 h no cache
+async function osToken(env, ctx) {
+  if (!env.OPENSUBTITLES_USER || !env.OPENSUBTITLES_PASS) return '';
+  const c = await doCache('os-token');
+  if (c) { try { return (await c.json()).t || ''; } catch { /* refaz */ } }
+  try {
+    const r = await fetch(`${OS}/login`, { method: 'POST', headers: osCab(env), body: JSON.stringify({ username: env.OPENSUBTITLES_USER, password: env.OPENSUBTITLES_PASS }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({}));
+    if (j?.token) guardar(ctx, 'os-token', json({ t: j.token }), 12 * 3600);
+    return j?.token || '';
+  } catch { return ''; }
+}
+async function baixarOs(env, id, formato, ctx) {
+  const fileId = Number(id.slice(3));
+  if (!env.OPENSUBTITLES_KEY || !(fileId > 0)) return fail('Legenda inválida.');
+  const k = `o1|${fileId}|${formato}`;
+  const c = await doCache(k);
+  if (c) return semCache(c);
+  let texto;
+  try {
+    const token = await osToken(env, ctx);
+    const r = await fetch(`${OS}/download`, { method: 'POST', headers: osCab(env, token), body: JSON.stringify({ file_id: fileId, sub_format: 'srt' }), signal: AbortSignal.timeout(12000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.link) return fail(r.status === 406 ? 'Limite diário de downloads do OpenSubtitles atingido. Escolha outra.' : 'Não deu para baixar essa legenda. Escolha outra.', 502);
+    const a = await fetch(j.link, { signal: AbortSignal.timeout(15000) });
+    if (!a.ok) return fail('Não deu para baixar essa legenda. Escolha outra.', 502);
+    texto = decodificar(new Uint8Array(await a.arrayBuffer()));
+  } catch { return fail('Não deu para baixar essa legenda. Escolha outra.', 502); }
+  const cues = parseSrt(texto);
+  if (!cues.length) return fail('Legenda vazia ou em formato desconhecido. Escolha outra.', 502);
+  const resp = formato === 'json' ? json({ cues, arquivo: `opensubtitles-${fileId}.srt` }) : new Response(paraVtt(cues), { headers: { 'content-type': 'text/vtt; charset=utf-8', 'access-control-allow-origin': '*' } });
+  guardar(ctx, k, resp, ARQ_TTL);
+  return resp;
 }
 
 // ---------- cache da Cloudflare (por data center) ----------
@@ -35,7 +127,7 @@ const semCache = (r) => { const h = new Headers(r.headers); h.set('cache-control
 async function buscar(env, type, titulo, s, e, ctx) {
   const { title, year } = cleanTitle(titulo);
   if (title.length < 2) return fail('Título inválido.');
-  const k = `b3|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
+  const k = `b5|${type}|${title.toLowerCase()}|${year}|${s}|${e}`;
   const c = await doCache(k);
   if (c) return semCache(c);
 
@@ -64,13 +156,19 @@ async function buscar(env, type, titulo, s, e, ctx) {
     const ex = (Array.isArray(j?.subtitles) ? j.subtitles : []).find(ehPt);
     if (ex) diag.push('ex: ' + JSON.stringify({ lang: ex.lang, language: ex.language, season: ex.season, episode: ex.episode, from: ex.episode_from, end: ex.episode_end, full: ex.full_season }).slice(0, 220));
   }
+  // 2ª fonte: OpenSubtitles pelo episódio (mesma chave da impressão digital); entra depois das do SubDL
+  const os = await osPorEpisodio(env, type, tmdb, s, e);
+  if (os.info) diag.push(os.info);
+  const ids = new Set(itens.map((x) => x.id));
+  itens = [...itens, ...os.itens.filter((x) => !ids.has(x.id))];
   if (!itens.length && erroRede && diag.every((x) => x === 'sem resposta')) return fail('O site de legendas não respondeu agora. Tente de novo.', 502);
   const resp = json({ itens, tmdb, diag: itens.length ? undefined : diag.join(' | ').replace(/api_key=[^&"\s]*/gi, 'api_key=***') });
   if (itens.length) guardar(ctx, k, resp, BUSCA_TTL); // resultado vazio não fica guardado
   return resp;
 }
 
-const ehPt = (x) => /portug|^pt|br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x.language || ''}`);
+// só português do Brasil (o de Portugal ficava de fora do pedido do usuário)
+const ehPt = (x) => /br_?pt|pt_?br|brazil/i.test(`${x.lang || ''} ${x.language || ''}`);
 function filtrar(lista, type, e) {
   const vistos = new Set();
   return (Array.isArray(lista) ? lista : [])

@@ -4,6 +4,7 @@ import { aparelho, avisarPrefs, type Lista } from './armazem';
 import { gravarBloqueios, gravarOcultos } from './bloqueios';
 import { esquecerCompletos } from './xtream';
 import { ehPC } from './pc';
+import { logErro } from './log';
 
 const TIPO = ehPC ? 'pc' : 'celular';
 // versão que vai para o painel: plataforma + começo do código da atualização (para saber se o aparelho já pegou a última)
@@ -17,9 +18,9 @@ export const SITE = 'https://nexotv.farias.app.br';
 async function getJson(caminho: string) {
   let r: Response;
   try { r = await fetch(SITE + caminho, { headers: { 'user-agent': 'NexoTV-Android' } }); }
-  catch { throw new Error('Sem conexão com o servidor do NexoTV. Confira a internet.'); }
+  catch (e: any) { logErro('site', `Sem conexão com o site (${caminho.split('?')[0]}): ${e?.message || e}`); throw new Error('Sem conexão com o servidor do NexoTV. Confira a internet.'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `Erro ${r.status}`);
+  if (!r.ok) { logErro('site', `${caminho.split('?')[0]} respondeu ${r.status}${j.error ? `: ${j.error}` : ''}`); throw new Error(j.error || `Erro ${r.status}`); }
   return j;
 }
 async function postJson(caminho: string, corpo: unknown) {
@@ -43,7 +44,7 @@ export async function buscarListas(): Promise<Lista[]> {
   return j.playlists || [];
 }
 
-export type Meta = { found: boolean; title?: string; overview?: string; rating?: number; year?: string; runtime?: number; genres?: string; poster?: string; backdrop?: string; trailer?: string; recs?: string[][] };
+export type Meta = { found: boolean; title?: string; overview?: string; rating?: number; votes?: number; year?: string; runtime?: number; genres?: string; poster?: string; backdrop?: string; trailer?: string; recs?: string[][]; cor?: string };
 export type Temporada = { found: boolean; episodes?: { n: number; name: string; overview: string; runtime: number; still: string }[] };
 
 export async function meta(tipo: 'movie' | 'tv', titulo: string): Promise<Meta> {
@@ -52,7 +53,7 @@ export async function meta(tipo: 'movie' | 'tv', titulo: string): Promise<Meta> 
   catch { return { found: false }; }
 }
 /** listas prontas do TMDB (mais bem avaliados / lançamentos) — títulos para procurar na lista */
-export async function listaTmdb(nome: 'top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv'): Promise<string[][]> {
+export async function listaTmdb(nome: 'top_movie' | 'top_tv' | 'novos_movie' | 'novos_tv' | 'semana_movie' | 'semana_tv' | 'br_movie' | 'br_tv'): Promise<string[][]> {
   const a = await aparelho();
   try { return (await getJson(`/api/meta?mac=${encodeURIComponent(a.mac)}&key=${a.key}&lista=${nome}`)).titles || []; }
   catch { return []; }

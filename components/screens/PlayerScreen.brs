@@ -15,6 +15,7 @@ sub init()
     m.saveTimer = m.top.findNode("saveTimer")
     m.video.notificationInterval = 1
     m.video.observeField("state", "OnState")
+    m.global.observeField("telaMsg", "OnTelaNegada")
     m.video.observeField("position", "OnPosition")
     m.video.observeField("bufferingStatus", "OnBuffering")
     m.hideTimer.observeField("fire", "HideUi")
@@ -29,7 +30,7 @@ sub init()
     m.scrubResume = false
     m.upNext = m.top.findNode("upNext")
     m.skipIntro = m.top.findNode("skipIntro")
-    m.introState = ""
+    m.skFoco = 0
     m.unSel = 0
     m.unState = ""
     m.retries = 0
@@ -82,6 +83,19 @@ sub OnConns(ev as Object)
     end if
 end sub
 
+' Limite de telas da conta (contado pelo site): para o vídeo e explica
+sub OnTelaNegada()
+    msg = m.global.telaMsg
+    if not m.top.active or msg = invalid or msg = "" then return
+    m.retryTimer.control = "stop"
+    m.retries = 99
+    m.video.control = "stop"
+    m.global.videoBusy = false
+    m.global.nowPlaying = {}
+    ShowLoading(msg)
+    m.top.findNode("spinner").visible = false
+end sub
+
 ' startAt: -1 = retomar automaticamente se houver posição salva
 sub RetryPlay()
     at = m.retryPos
@@ -93,14 +107,13 @@ end sub
 
 sub PlayIndex(i as Integer, startAt as Integer)
     m.retries = 0
+    m.retryPos = invalid
     m.userPaused = false
     m.scrubResume = false
     m.unState = ""
     m.unInfo = invalid
     m.upNext.visible = false
-    m.introState = ""
-    m.introWin = invalid
-    m.skipIntro.visible = false
+    ResetSkip()
     item = m.list.getChild(i)
     if item = invalid then return
     m.index = i
@@ -150,13 +163,16 @@ sub OnState()
         ShowLoading("Carregando...")
         m.slowTimer.control = "stop"
         m.slowTimer.control = "start"
-    else if st = "error"
+    else if st = "error" or (st = "finished" and not FimDeVerdade())
+        ' "finished" sem ter chegado perto do fim = o servidor fechou a conexão (vídeo que não carrega).
+        ' Antes isso contava como fim e abria o próximo episódio, que também falhava: pulava vários em seguida.
+        if st = "finished" then Diag("video", m.item.title + ": terminou sem chegar ao fim (pos " + S(Int(m.video.position)) + " de " + S(Int(m.video.duration)) + " s) — tratado como falha")
         print "[player] falhou: "; m.video.errorMsg; " (código "; S(m.video.errorCode); ")"
-        ' na 1ª falha confere se o limite de telas da conta foi atingido
-        if m.retries = 0 and S(m.global.creds.mode) = "xtream" then m.connsTask = RunTask({ cmd: "conns" }, "OnConns")
+        ' NÃO conferir o limite de telas do provedor para desistir (CLAUDE.md): ele informa 2 com plano de 3.
+        ' Só reconecta; quem corta de verdade quando passa do limite é o próprio provedor.
         if m.retries < 5
             m.retries = m.retries + 1
-            m.retryPos = Int(m.video.position)
+            if Int(m.video.position) > 1 then m.retryPos = Int(m.video.position)
             ShowLoading("Conexão perdida. Reconectando em 3 s (tentativa " + m.retries.ToStr() + " de 5)")
             m.retryTimer.control = "start"
             return
@@ -212,7 +228,8 @@ sub OnPosition()
         if m.focus = "timeline" then kh = 30 else kh = 24
         m.top.findNode("knob").translation = [100 + w - kh / 2, 864 - kh / 2]
         CheckUpNext(cur, dur)
-        CheckIntro(cur)
+        PedirMarcas(cur, dur)
+        CheckSkip(cur)
     else
         m.top.findNode("durLbl").text = ""
     end if
@@ -239,6 +256,14 @@ sub SavePos()
         if dur - curPos <= tailV then MarkWatched(m.item.url, m.tk)
     end if
 end sub
+
+' fim de verdade: tocou até perto do fim (com a duração conhecida), não uma conexão que caiu antes de abrir
+function FimDeVerdade() as Boolean
+    d = Int(m.video.duration)
+    p = Int(m.video.position)
+    if d <= 0 then return p > 120
+    return p >= d - 90 or p >= d * 0.9
+end function
 
 function HasPrev() as Boolean
     return m.item <> invalid and m.item.shortDescriptionLine2 = "episode" and m.index > 0
@@ -318,7 +343,6 @@ end sub
 
 sub CommitScrub()
     m.scrubTimer.control = "stop"
-    LearnIntro(m.scrubOrigin, m.scrubPos)
     m.video.seek = m.scrubPos
     m.scrubOrigin = m.scrubPos
     if m.scrubResume
@@ -710,13 +734,17 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             return true
         end if
     end if
-    if m.skipIntro.visible and m.focus <> "timeline"
-        if key = "OK"
-            DoSkipIntro()
+    if m.skipIntro.visible and ((not m.ui.visible) or m.uiMode = "head")
+        ' ◀/▶ só trocam entre "Pular" e ✕ enquanto o botão está na tela (some em 10 s)
+        if key = "right" or key = "left"
+            if key = "right" then m.skFoco = 1 else m.skFoco = 0
+            DrawSkip()
+            return true
+        else if key = "OK"
+            if m.skFoco = 0 then DoSkip() else IgnoreSkip()
             return true
         else if key = "back"
-            m.introState = "dismissed"
-            m.skipIntro.visible = false
+            IgnoreSkip()
             return true
         end if
     end if
@@ -907,71 +935,11 @@ end sub
 ' ---------- Pular abertura ----------
 ' Aprende onde fica a abertura de cada série quando o usuário pula pela timeline
 ' no começo do episódio (de onde saiu até onde parou).
-function IntroKey() as String
-    k = CreditsKey()
-    if k = "" then return ""
-    return "in" + Mid(k, 3)
-end function
 
-function IntroSamples() as Object
-    out = []
-    k = IntroKey()
-    if k = "" then return out
-    for each p in GetPref(k, "").Split(",")
-        ab = p.Split("-")
-        if ab.Count() = 2 then out.Push({ a: Val(ab[0]), b: Val(ab[1]) })
-    end for
-    return out
-end function
 
-sub LearnIntro(fromS as Integer, toS as Integer)
-    if m.item = invalid or m.item.shortDescriptionLine2 <> "episode" then return
-    jump = toS - fromS
-    if fromS > 480 or toS > 660 or jump < 20 or jump > 240 then return
-    k = IntroKey()
-    if k = "" then return
-    smp = IntroSamples()
-    smp.Push({ a: fromS, b: toS })
-    while smp.Count() > 6
-        smp.Shift()
-    end while
-    parts = []
-    for each v in smp
-        parts.Push(Int(v.a).ToStr() + "-" + Int(v.b).ToStr())
-    end for
-    SetPref(k, parts.Join(","))
-    m.introWin = invalid
-end sub
 
-function MedianOf(arr as Object) as Integer
-    arr.Sort()
-    return Int(arr[Int(arr.Count() / 2)])
-end function
 
-sub CheckIntro(cur as Integer)
-    if m.item = invalid or m.item.shortDescriptionLine2 <> "episode" or m.introState = "dismissed" then return
-    if m.introWin = invalid
-        smp = IntroSamples()
-        if smp.Count() = 0
-            m.introWin = { a: -1, b: -1 }
-        else
-            aa = [] : bb = []
-            for each v in smp
-                aa.Push(v.a) : bb.Push(v.b)
-            end for
-            m.introWin = { a: MedianOf(aa), b: MedianOf(bb) }
-        end if
-    end if
-    w = m.introWin
-    show = w.a >= 0 and cur >= w.a - 3 and cur < w.b - 8 and not m.upNext.visible
-    if show <> m.skipIntro.visible then m.skipIntro.visible = show
-end sub
 
-sub DoSkipIntro()
-    m.skipIntro.visible = false
-    m.introState = "dismissed"
-    if m.introWin <> invalid and m.introWin.b > 0 then m.video.seek = m.introWin.b
-end sub
 
 sub ToggleTech()
     t = m.top.findNode("tech")
@@ -1025,4 +993,114 @@ sub SetNowPlaying(posS as Integer, durS as Integer, paused as Boolean)
         if m.list <> invalid and m.list.id <> "" then sb = "T" + m.list.id + " · " + sb
     end if
     m.global.nowPlaying = { k: k, t: t, s: sb, pos: posS, dur: durS, paused: paused }
+end sub
+
+' ---------- Pular abertura/resumo (marcas do TheIntroDB, as mesmas do celular) ----------
+sub ResetSkip()
+    m.marcas = invalid
+    m.marcasPedir = 0
+    m.marcasTent = 0
+    m.skIgn = {}
+    m.skTipo = ""
+    m.skDesde = 0
+    m.skAte = 0
+    m.aberEp = ""
+    m.skFoco = 0
+    m.skipIntro.visible = false
+end sub
+
+sub PedirMarcas(cur as Integer, dur as Integer)
+    if m.marcas <> invalid or m.marcasPedir < 0 or cur < m.marcasPedir then return
+    if m.item = invalid or m.item.shortDescriptionLine2 <> "episode" or not m.item.hasField("epNum") then return
+    if m.list = invalid or m.list.id = "" or type(m.cw) <> "roAssociativeArray" or m.cw.compact = invalid then return
+    f = m.cw.compact.Split(Chr(1))
+    if f.Count() = 0 or f[0] = "" then return
+    m.marcasPedir = -1
+    m.aberIdx = m.index
+    m.aberEp = f[0] + " T" + m.list.id + " E" + S(m.item.epNum)
+    m.aberTask = RunTask({ cmd: "abertura", title: f[0], s: m.list.id, e: S(m.item.epNum), dur: dur, mac: GetDeviceMac(), key: GetDeviceKey() }, "OnMarcas")
+end sub
+
+sub OnMarcas()
+    r = m.aberTask.response
+    if r = invalid or m.aberIdx <> m.index then return
+    if r.ok = true
+        m.marcas = r.data
+        if Trecho("intro") = invalid and Trecho("recap") = invalid then Diag("abertura", m.aberEp + ": sem marcação de abertura")
+    else
+        ' falha de rede: tenta de novo daqui a ~30 s de vídeo (no máximo 2 vezes)
+        m.marcasTent = m.marcasTent + 1
+        Diag("abertura", m.aberEp + ": " + S(r.error))
+        if m.marcasTent < 3 then m.marcasPedir = Int(m.video.position) + 30
+    end if
+end sub
+
+function Trecho(k as String) as Dynamic
+    if m.marcas = invalid then return invalid
+    t = m.marcas[k]
+    if type(t) = "roArray" and t.Count() = 2 then return t
+    return invalid
+end function
+
+sub CheckSkip(cur as Integer)
+    tipo = ""
+    ate = 0
+    for each k in ["recap", "intro"]
+        t = Trecho(k)
+        ' aparece 2 s antes (as marcas da comunidade costumam vir um pouco atrasadas)
+        if tipo = "" and t <> invalid and cur >= t[0] - 2 and cur < t[1] - 2
+            tipo = k
+            ate = t[1]
+        end if
+    end for
+    clean = (not m.ui.visible) or m.uiMode = "head"
+    if tipo = "" or m.skIgn.DoesExist(tipo) or not clean or m.picker.visible or m.upNext.visible or m.focus = "timeline"
+        m.skipIntro.visible = false
+        if tipo = "" then m.skTipo = ""
+        return
+    end if
+    if tipo <> m.skTipo
+        m.skTipo = tipo
+        m.skDesde = cur
+        m.skFoco = 0
+    end if
+    m.skAte = ate
+    ' some sozinho depois de 10 s na tela
+    if cur - m.skDesde >= 10 or cur < m.skDesde
+        m.skIgn[tipo] = true
+        m.skipIntro.visible = false
+        return
+    end if
+    if tipo = "recap" then m.top.findNode("skipLbl").text = "Pular resumo" else m.top.findNode("skipLbl").text = "Pular abertura"
+    DrawSkip()
+    m.skipIntro.visible = true
+end sub
+
+sub DrawSkip()
+    m.top.findNode("skipXOn").visible = (m.skFoco = 1)
+    if m.skFoco = 1
+        m.top.findNode("skipX").color = "0xFFFFFFFF"
+        m.top.findNode("skipLbl").color = "0x0B0B0C80"
+    else
+        m.top.findNode("skipX").color = "0x0B0B0C73"
+        m.top.findNode("skipLbl").color = "0x0B0B0CFF"
+    end if
+end sub
+
+sub DoSkip()
+    if m.skTipo = "" then return
+    Diag("abertura", "Pulou " + m.skTipo + " de " + S(Int(m.video.position)) + " s para " + S(m.skAte) + " s: " + S(m.aberEp))
+    m.skIgn[m.skTipo] = true
+    m.skipIntro.visible = false
+    m.video.seek = m.skAte
+end sub
+
+sub IgnoreSkip()
+    if m.skTipo = "" then return
+    t = Trecho(m.skTipo)
+    mk = "?"
+    if t <> invalid then mk = S(t[0]) + "-" + S(t[1]) + " s"
+    Diag("abertura", "Marca errada? Dispensou " + m.skTipo + " em " + S(Int(m.video.position)) + " s (marca " + mk + "): " + S(m.aberEp))
+    m.skIgn[m.skTipo] = true
+    m.skipIntro.visible = false
 end sub

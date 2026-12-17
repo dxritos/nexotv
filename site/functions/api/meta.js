@@ -1,6 +1,7 @@
 // GET /api/meta?mac=&key=&type=movie|tv&title=  — sinopse, nota e imagens do TMDB (em português).
 // A chave do TMDB fica no segredo TMDB_KEY (o app nunca vê). Resultado guardado por 30 dias.
 import { db, json, fail, now, deviceAuth } from '../../src/lib.js';
+import { corDaCapa } from '../../src/cor.js';
 
 const TTL = 30 * 86400;
 
@@ -20,10 +21,20 @@ export async function onRequestGet({ request, env }) {
   // v2: também traz trailer e recomendações
   const k = `v2|${type}|${title.toLowerCase()}|${year}${season ? '|s' + season : ''}`;
   const c = await d.prepare('SELECT at, data FROM meta_cache WHERE k = ?').bind(k).first();
-  if (c && now() - c.at < TTL) return json(JSON.parse(c.data));
+  if (c && now() - c.at < TTL) {
+    const data = JSON.parse(c.data);
+    // guardado antes da cor da capa existir: calcula uma vez e atualiza o cache (mantém a data)
+    if (data.found && data.poster && data.cor === undefined) {
+      data.cor = await corDaCapa(data.poster.replace('/w500/', '/w185/'));
+      await d.prepare('UPDATE meta_cache SET data = ? WHERE k = ?').bind(JSON.stringify(data), k).run();
+    }
+    return json(data);
+  }
 
   let data = { found: false };
   try { data = season ? await lookupSeason(env, title, year, season) : await lookup(env, type, title, year); } catch (e) { console.error(e); return fail('TMDB indisponível.', 502); }
+  // cor principal da capa (fundo dos detalhes no app); capa pequena basta
+  if (data.found && data.poster) data.cor = await corDaCapa(data.poster.replace('/w500/', '/w185/'));
   await d.prepare('INSERT INTO meta_cache (k, at, data) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET at = excluded.at, data = excluded.data')
     .bind(k, now(), JSON.stringify(data)).run();
   return json(data);
@@ -108,6 +119,7 @@ async function lookup(env, type, title, year) {
     title: det.title || det.name || '',
     overview,
     rating: det.vote_average ? Math.round(det.vote_average * 10) / 10 : 0,
+    votes: det.vote_count || 0, // nota com poucos votos (curta desconhecida com 10,0) não vai para o destaque
     year: date.slice(0, 4),
     runtime,
     genres: (det.genres || []).map((g) => g.name).slice(0, 3).join(', '),
@@ -145,13 +157,17 @@ async function lookupSeason(env, title, year, season) {
 }
 
 // Listas prontas do TMDB (para as fileiras da Início quando o servidor da lista não traz nota/data):
-// ?lista=top_movie | top_tv | novos_movie | novos_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
+// ?lista=top_movie | top_tv | novos_movie | novos_tv | semana_movie | semana_tv | br_movie | br_tv  → { titles: [[título, original], ...] } (guardado 1 dia)
+// br_*: os mais populares nos streamings do Brasil agora (Top 10 Filmes / Top 10 Séries no app; muda sozinho)
+const STREAM_BR = { watch_region: 'BR', with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
 const LISTAS = {
   top_movie: '/movie/top_rated', top_tv: '/tv/top_rated',
   novos_movie: '/movie/now_playing', novos_tv: '/tv/on_the_air',
+  semana_movie: '/trending/movie/week', semana_tv: '/trending/tv/week',
+  br_movie: ['/discover/movie', STREAM_BR], br_tv: ['/discover/tv', STREAM_BR],
 };
 async function listaTmdb(env, nome) {
-  const path = LISTAS[nome];
+  const [path, extra] = [].concat(LISTAS[nome] || []);
   if (!path) return fail('Lista inválida.');
   const d = await db(env);
   await d.prepare('CREATE TABLE IF NOT EXISTS meta_cache (k TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)').run();
@@ -161,7 +177,7 @@ async function listaTmdb(env, nome) {
   const titles = [];
   try {
     for (const page of [1, 2, 3, 4]) {
-      const r = await tmdb(env, path, { language: 'pt-BR', region: 'BR', page: String(page) });
+      const r = await tmdb(env, path, { language: 'pt-BR', region: 'BR', ...extra, page: String(page) });
       for (const x of r.results || []) titles.push([x.title || x.name, x.original_title || x.original_name].filter(Boolean));
     }
   } catch (e) { console.error(e); if (!titles.length) return fail('TMDB indisponível.', 502); }

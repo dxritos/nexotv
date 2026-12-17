@@ -12,5 +12,7 @@
   ],
   // telas do app de PC: geradas no deploy e baixadas pelo app (atualização automática). Falha não trava o deploy.
   "build": { "command": "bash ../tools/pc-web.sh site/public/pc/app" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // builds das outras branches (PRs) rodam "wrangler preview", que exige este bloco (pode ficar vazio)
+  "previews": {}
 }

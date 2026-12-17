@@ -13,6 +13,7 @@ export type Faixa = {
   img?: string;
   sinopse?: string; // episódio: para a lista do player
   dur?: number;     // episódio: duração em segundos (do servidor)
+  ultimoDaSerie?: boolean; // último episódio da última temporada: ao terminar, a série sai do "Continuar assistindo"
 };
 let fila: Faixa[] = [];
 let pos = 0;

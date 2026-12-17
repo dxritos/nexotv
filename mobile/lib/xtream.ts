@@ -2,6 +2,7 @@
 import { cache, type Item, type Lista, type Tipo } from './armazem';
 import { bloqueadasDa, ocultosDa } from './bloqueios';
 import { anotar, limparRastro } from './rastro';
+import { logErro } from './log';
 
 export type Conta = { base: string; user: string; pass: string } | null;
 export type Categoria = { id: string; nome: string };
@@ -30,6 +31,10 @@ async function json(url: string, ms = 30000) {
     if (!r.ok) throw new Error(`O servidor respondeu ${r.status}`);
     return await r.json();
   } catch (e: any) {
+    // só o servidor e a ação (nunca usuário/senha)
+    let onde = '?';
+    try { const u = new URL(url); onde = `${u.host} ${u.searchParams.get('action') || 'login'}`; } catch { /* ok */ }
+    logErro('lista', `Servidor da lista falhou (${onde}): ${e?.name === 'AbortError' ? `não respondeu em ${ms / 1000} s` : e?.message || e}`);
     throw new Error(e?.name === 'AbortError' ? 'O servidor da lista demorou demais para responder.' : 'Não foi possível falar com o servidor da lista.');
   } finally {
     clearTimeout(t);
@@ -184,7 +189,7 @@ export function trailerDe(v: unknown) {
   return /^[\w-]{8,15}$/.test(t) ? `https://www.youtube.com/watch?v=${t}` : '';
 }
 
-export type Episodio = { id: string; num: string; nome: string; sinopse: string; img: string; dur: number; url: string };
+export type Episodio = { id: string; num: string; nome: string; sinopse: string; img: string; dur: number; url: string; adicionado?: number };
 export type InfoSerie = { trailer: string; sinopse: string; ano: string; genero: string; capa: string; fundo: string; temporadas: { num: string; eps: Episodio[] }[] };
 
 export async function serie(l: Lista, id: string): Promise<InfoSerie> {
@@ -204,6 +209,7 @@ export async function serie(l: Lista, id: string): Promise<InfoSerie> {
       img: String(e.info?.movie_image || ''),
       dur: Number(e.info?.duration_secs) || 0,
       url: `${c.base}/series/${u}/${e.id}.${e.container_extension || 'mp4'}`,
+      adicionado: Number(e.added) || 0,
     })),
   })).filter((t) => t.eps.length);
   const fundo = Array.isArray(info.backdrop_path) ? String(info.backdrop_path[0] || '') : '';
@@ -260,7 +266,8 @@ async function m3u(l: Lista): Promise<{ cats: Categoria[]; itens: Item[] }> {
 }
 
 // Conteúdo adulto: nunca aparece sem querer
-export const adulto = (nome: string) => /(\+18|adult|xxx|porn|hot\b|sexy|er[oó]tic)/i.test(nome);
+// mesmas palavras da TV (Utils.brs IsAdultName) + as que já existiam aqui; "18+" e "+18" com ou sem espaço
+export const adulto = (nome: string) => /(\+\s?18(?!\d)|(^|\D)18\s?\+|adult|xxx|porn|hot\b|sexy|er[oó]tic|playboy|hentai|brasileirinhas)/i.test(nome);
 
 // "01:58:00" -> segundos
 function hms(t: string) {
