@@ -200,15 +200,8 @@ export default function Player() {
         // PC: formato que o Chromium não toca (.ts, codec) → player completo direto, sem ficar reconectando
         const cod = videoDaTela()?.error?.code || 0; // 3 = não decodifica, 4 = formato não suportado
         if (pc && faixa && (precisaMpv(faixa.url) || cod === 3 || cod === 4 || /support|format|decode|demuxer/i.test(error?.message || ''))) { abrirNoMpv(); return; }
-        // 1ª falha: confere o limite de telas da conta antes de insistir
-        if (tentativas.current === 0 && lista && !arquivoDe(faixa?.url || '')) {
-          avisoLimite(lista).then((a) => {
-            if (!a || saindo.current) return;
-            tentativas.current = TENTATIVAS + 1;
-            try { player.pause(); } catch { /* ok */ }
-            setCarregando(false); setMsg(a);
-          });
-        }
+        // não desiste pelo "limite de telas" que o provedor informa: muitos deixam esse número desatualizado
+        // (ex.: plano com 3 telas e o servidor dizendo 2). Reconecta normalmente; o limite só vira explicação no fim.
         if (tentativas.current > TENTATIVAS) return;
         if (tentativas.current < TENTATIVAS) {
           tentativas.current += 1;
@@ -218,6 +211,8 @@ export default function Player() {
           setCarregando(false);
           setMsg(live ? 'Este canal está fora do ar agora. Escolha outro em Canais.' : `Não foi possível reproduzir. ${error?.message || ''}`);
           if (pc) setDicaMpv('erro');
+          // depois de tentar tudo: se o provedor diz que as telas estão todas em uso, essa é a explicação provável
+          if (lista && faixa && !arquivoDe(faixa.url)) avisoLimite(lista).then((a) => { if (a && !saindo.current) setMsg(`Não abriu. ${a}`); });
         }
       }
     });
