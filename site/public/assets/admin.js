@@ -313,7 +313,7 @@ $('#lists').addEventListener('click', (e) => {
   if (b.dataset.del != null) delList(curLists[+b.dataset.del], cur.mac);
 });
 
-const DIAG_LABEL = { canal: 'Canal', video: 'Vídeo', lista: 'Lista', login: 'Login', crash: 'App fechou', rede: 'Rede' };
+const DIAG_LABEL = { canal: 'Canal', video: 'Vídeo', lista: 'Lista', login: 'Login', crash: 'App fechou', rede: 'Rede', player: 'Vídeo', telas: 'Telas', legenda: 'Legenda', abertura: 'Abertura', proximo: 'Próximo episódio' };
 async function loadDiag(mac) {
   $('#diag').innerHTML = '<p class="muted small">Carregando…</p>';
   try {

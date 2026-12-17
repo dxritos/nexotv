@@ -76,8 +76,10 @@ export async function onRequestGet({ request, env }) {
 
   if (action === 'diag') {
     const mac = normalizeMac(q.get('mac'));
-    const { results } = await d.prepare('SELECT at, kind, msg FROM diag WHERE mac = ? ORDER BY id DESC LIMIT 40').bind(mac).all();
-    return json({ diag: results });
+    // "App fechou" (tabela diag) + erros/avisos do registro (falhas de vídeo, reconexões), mais recentes primeiro
+    const { results: a } = await d.prepare('SELECT at, kind, msg FROM diag WHERE mac = ? ORDER BY id DESC LIMIT 40').bind(mac).all();
+    const { results: b } = await d.prepare("SELECT at, cat AS kind, nivel, msg FROM term_log WHERE mac = ? AND nivel IN ('erro','aviso') ORDER BY id DESC LIMIT 60").bind(mac).all();
+    return json({ diag: [...a, ...b].sort((x, y) => y.at - x.at).slice(0, 60) });
   }
 
   if (action === 'log') {
