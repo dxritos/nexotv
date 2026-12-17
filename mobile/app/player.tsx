@@ -641,8 +641,7 @@ export default function Player() {
       pausouAqui.current = false;
       // pausa longa: o servidor da lista fecha a conexão parada e o "play" dava erro + reconexão + travada.
       // Volta já reconectando no mesmo ponto (1 recarga rápida em vez de erro e 20 s parado)
-      // PC: não reabre — o navegador continua do que já baixou e pede o resto sozinho (reabrir = conexão nova, que o provedor cortava)
-      if (!ehPC && !live && faixa && pausouEm.current && Date.now() - pausouEm.current > 60000 && (player.currentTime || 0) > 5) {
+      if (!live && faixa && pausouEm.current && Date.now() - pausouEm.current > 60000 && (player.currentTime || 0) > 5) {
         logInfo('player', `Voltou de pausa de ${Math.round((Date.now() - pausouEm.current) / 60000)} min: reabrindo em ${tempo(player.currentTime || 0)}`);
         retomar.current = Math.max(0, (player.currentTime || 0) - 1); setCarregando(true); carregar(faixa);
       } else player.play();
