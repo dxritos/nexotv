@@ -14,8 +14,9 @@ import * as abertura from './functions/api/abertura.js';
 import * as vinculo from './functions/api/vinculo.js';
 import * as tela from './functions/api/tela.js';
 import * as log from './functions/api/log.js';
+import * as trechos from './functions/api/trechos.js';
 
-const routes = { '/api/device': device, '/api/auth': auth, '/api/playlists': playlists, '/api/backup': backup, '/api/admin': admin, '/api/meta': meta, '/api/diag': diag, '/api/status': status, '/api/migrar': migrar, '/api/chanjob': chanjob, '/api/legenda': legenda, '/api/abertura': abertura, '/api/vinculo': vinculo, '/api/tela': tela, '/api/log': log };
+const routes = { '/api/device': device, '/api/auth': auth, '/api/playlists': playlists, '/api/backup': backup, '/api/admin': admin, '/api/meta': meta, '/api/diag': diag, '/api/status': status, '/api/migrar': migrar, '/api/chanjob': chanjob, '/api/legenda': legenda, '/api/abertura': abertura, '/api/vinculo': vinculo, '/api/tela': tela, '/api/log': log, '/api/trechos': trechos };
 
 export default {
   async fetch(request, env, ctx) {

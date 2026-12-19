@@ -182,9 +182,9 @@ export async function onRequestGet({ request, env }) {
     if (busca) { onde.push('(w.t LIKE ? OR w.s LIKE ?)'); args.push(`%${busca}%`, `%${busca}%`); }
     const W = onde.join(' AND ');
     // tr/visto: trechos com minutagem (sessões gravadas antes disso vêm sem; o painel estima pelo tempo)
-    const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, x.tr, x.visto
-      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
-    for (const r of linhas) { try { r.tr = r.tr ? JSON.parse(r.tr) : null; } catch { r.tr = null; } }
+    const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, x.tr, x.visto, z.ev
+      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac LEFT JOIN watch_tr x ON x.id = w.id LEFT JOIN watch_sid z ON z.id = w.id WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
+    for (const r of linhas) { try { r.tr = r.tr ? JSON.parse(r.tr) : null; } catch { r.tr = null; } try { r.ev = r.ev ? JSON.parse(r.ev) : null; } catch { r.ev = null; } }
     // tempo = segundos tocando de verdade (sem pausa); sessões antigas sem trechos usam fim - início
     const { results: porDia } = await d.prepare(`SELECT CAST((w.ini - 10800) / 86400 AS INTEGER) AS dia, SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END) AS seg, COUNT(*) AS n FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} GROUP BY dia`).bind(...args).all();
     const { results: topo } = await d.prepare(`SELECT w.t, w.k, SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} GROUP BY w.t, w.k ORDER BY seg DESC LIMIT 10`).bind(...args).all();

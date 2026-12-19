@@ -65,7 +65,7 @@ export async function metaTemporada(titulo: string, temporada: string): Promise<
 }
 
 // "Sinal de vida" para o painel (online / o que está tocando)
-export type Tocando = { k: 'live' | 'vod' | 'episode'; t: string; s?: string; pos?: number; dur?: number; paused?: boolean } | null;
+export type Tocando = { k: 'live' | 'vod' | 'episode'; t: string; s?: string; pos?: number; dur?: number; paused?: boolean; sid?: string } | null;
 export async function status(tela: string, tocando: Tocando) {
   const a = await aparelho();
   postJson('/api/status', { mac: a.mac, key: a.key, screen: tela, playing: tocando, version: versaoApp(), kind: TIPO }).catch(() => {});

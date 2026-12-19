@@ -34,6 +34,7 @@ import { ehPC, pc, precisaMpv, sempreMpv, videoDaTela } from '@/lib/pc';
 import { controleHls, usaHlsJs, videoDoRef } from '@/lib/hlspc';
 import { logAviso, logErro, logInfo, semSenha } from '@/lib/log';
 import { hashDoArquivo } from '@/lib/hashArquivo';
+import { abrirSessao, amostra, dica, fecharSessao, sidAtual } from '@/lib/trechos';
 
 const TENTATIVAS = 5;
 const AJUSTES = [{ fit: 'contain', nome: 'Original' }, { fit: 'cover', nome: 'Preencher' }, { fit: 'fill', nome: 'Esticar' }] as const;
@@ -137,7 +138,7 @@ export default function Player() {
   });
   const live = faixa?.tipo === 'live';
   const carregar = (f: Faixa) => {
-    prontoUrl.current = ''; trocouEm.current = Date.now();
+    prontoUrl.current = ''; trocouEm.current = Date.now(); dica('retomar');
     // outro vídeo (não reconexão): a última posição boa era do episódio anterior e faria o novo pular para o fim dele
     if (ultUrl.current !== f.url) { ultUrl.current = f.url; ultimaBoa.current = 0; }
     parado.current = { p: -1, desde: Date.now() };
@@ -171,7 +172,7 @@ export default function Player() {
   // vigia: vídeo que não carrega em 20 s (sem erro nenhum) conta como falha e reconecta
   const vigia = useRef<ReturnType<typeof setTimeout> | null>(null);
   // ao fechar a tela o player é liberado: timers pendentes (status, trilhas, vigia, reconexão) não podem mais mexer nele
-  useEffect(() => () => { saindo.current = true; if (vigia.current) clearTimeout(vigia.current); }, []);
+  useEffect(() => () => { saindo.current = true; if (vigia.current) clearTimeout(vigia.current); fecharSessao(); }, []);
   const vigiar = (f: Faixa) => {
     if (vigia.current) clearTimeout(vigia.current);
     vigia.current = setTimeout(() => {
@@ -251,6 +252,7 @@ export default function Player() {
     if (!faixa || !lista) return;
     tentativas.current = 0; ultimaBoa.current = 0; jaAvisouMpv.current = false; comecou.current = false; setDicaMpv('');
     logInfo('player', `Abriu ${[faixa.titulo, faixa.sub].filter(Boolean).join(' · ')}`, { tipo: faixa.tipo, fonte: semSenha(faixa.url) });
+    abrirSessao(faixa); // painel > Assistidos: trechos com minutagem (só observa)
     setCardProx(''); setMsg(''); setCarregando(true); setPos(0); setDur(0);
     (async () => {
       // progresso desta lista; se não tiver, o do mesmo título visto em outra lista
@@ -290,7 +292,7 @@ export default function Player() {
         if (Platform.OS === 'web' && !comecou.current) { comecou.current = true; if (!player.playing) player.play(); }
         if (retomar.current > 0) {
           if (reconectou) logInfo('player', `Reconectou e voltou para ${Math.floor(retomar.current / 60)}:${String(Math.floor(retomar.current % 60)).padStart(2, '0')}`);
-          player.currentTime = retomar.current; retomar.current = 0;
+          dica('retomar'); player.currentTime = retomar.current; retomar.current = 0;
         }
         if (!live && prefs.current?.velocidade) player.playbackRate = prefs.current.velocidade;
         escolherTrilhas();
@@ -362,7 +364,7 @@ export default function Player() {
     if (ag - u.em < 3000) return; // no máximo um envio a cada 3 s
     ultStatus.current = { em: ag, paused };
     const vivo = f.tipo === 'live'; // canal ao vivo: sem tempo/duração (a "duração" era a janela do ao vivo)
-    status('player', { k: f.tipo, t: f.titulo, s: f.sub, pos: vivo ? 0 : Math.floor(player.currentTime || 0), dur: vivo ? 0 : Math.floor(player.duration || 0), paused });
+    status('player', { k: f.tipo, t: f.titulo, s: f.sub, pos: vivo ? 0 : Math.floor(player.currentTime || 0), dur: vivo ? 0 : Math.floor(player.duration || 0), paused, sid: vivo ? undefined : sidAtual() || undefined });
   };
   useEffect(() => { ultStatus.current = { em: 0, paused: null }; pausouAqui.current = false; }, [faixa?.url]);
 
@@ -374,6 +376,7 @@ export default function Player() {
       const p = player.currentTime || 0;
       const d = player.duration || 0;
       setPos(p); setDur(d);
+      if (!live) { const vv: any = Platform.OS === 'web' ? videoDaTela() : null; amostra(p, !!(player.playing || (vv && !vv.paused)), player.playbackRate || 1, d, carregandoRef.current || !!noMpvRef.current, pausouAqui.current && !player.playing); }
       ciclo += 1;
       // travado: diz que está tocando mas a posição não anda (servidor da lista parou de mandar dados sem erro).
       // Acontecia ao ir para o próximo episódio: o vídeo "abria" e ficava parado sem nunca reconectar.
@@ -393,7 +396,7 @@ export default function Player() {
         }
       } else { parado.current.p = p; parado.current.desde = Date.now(); }
       // já tocando com retomada pendente (a posição salva chegou depois do vídeo abrir): aplica agora
-      if (!live && retomar.current > 0 && player.playing && p > 0.5) { player.currentTime = retomar.current; retomar.current = 0; return; }
+      if (!live && retomar.current > 0 && player.playing && p > 0.5) { dica('retomar'); player.currentTime = retomar.current; retomar.current = 0; return; }
       if (!live && d > 0 && player.playing && p > 1 && retomar.current === 0) ultimaBoa.current = p;
       // retomada pendente (abrindo ou reconectando): a posição ainda é 0 e não pode apagar o "onde parou"
       if (!live && d > 0 && retomar.current === 0) {
@@ -445,7 +448,7 @@ export default function Player() {
   const fazerPulo = () => {
     if (!pulo) return;
     logInfo('abertura', `Pulou ${pulo.tipo} de ${Math.round(pos)} s para ${Math.round(pulo.ate)} s: ${epTxt()}`);
-    player.currentTime = pulo.ate; setPos(pulo.ate);
+    dica('abertura'); player.currentTime = pulo.ate; setPos(pulo.ate);
   };
   const ignorarPulo = () => {
     if (!pulo) return;
@@ -647,7 +650,7 @@ export default function Player() {
       } else player.play();
       pausouEm.current = 0;
     } mostrarUi(!player.playing ? false : true); setTimeout(() => mandarStatus(), 300); };
-  const pular = (s: number, semUi = false) => { player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
+  const pular = (s: number, semUi = false) => { dica(semUi ? 'toque' : 'seta'); player.currentTime = Math.max(0, Math.min((player.duration || 0) - 3, (player.currentTime || 0) + s)); setPos(player.currentTime); if (!semUi) mostrarUi(); };
   const trocarCanal = (d: number) => { const f = avancar(d); if (f) setFaixa(f); };
   const ir = (i: number) => { setPainel(''); const f = irPara(i); if (f) setFaixa(f); };
   // áudio e legenda do jeito que você escolheu em Ajustes (uma vez por vídeo; depois vale o que você mudar no painel)
@@ -748,7 +751,7 @@ export default function Player() {
         if (Math.abs(st.dx) < 14 && Math.abs(st.dy) < 14) { setCadeado(true); clearTimeout(G.tc); G.tc = setTimeout(() => setCadeado(false), 3000); }
         return;
       }
-      if (G.modo === 'busca') { G.modo = ''; player.currentTime = G.alvo; setPos(G.alvo); setBusca2(null); return; }
+      if (G.modo === 'busca') { G.modo = ''; dica('arrastar'); player.currentTime = G.alvo; setPos(G.alvo); setBusca2(null); return; }
       if (G.modo) { G.modo = ''; G.t3 = setTimeout(() => setGesto(null), 700); return; }
       if (Math.abs(st.dx) > 14 || Math.abs(st.dy) > 14) return;
       // PC: clique = pausar (canal: mostra os controles); duplo clique = tela cheia
@@ -1024,7 +1027,7 @@ export default function Player() {
                 </View>
                 <View onLayout={(e) => { largBarra.current = e.nativeEvent.layout.width || 300; }}>
                   {previa}
-                  <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
+                  <Barra fracao={frac} onArrastando={(f) => { setArrasto(f); mostrarUi(f != null); }} onSoltar={(f) => { if (dur > 0) { dica('barra'); player.currentTime = f * dur; setPos(f * dur); } mostrarUi(); }} />
                 </View>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>

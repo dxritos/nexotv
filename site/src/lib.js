@@ -33,6 +33,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_watch_mac ON watch_log(mac, id)`,
   `CREATE INDEX IF NOT EXISTS idx_watch_ini ON watch_log(ini)`,
   // trechos de cada sessão do watch_log (id = watch_log.id): tr = [[de, até, hora], ...] em segundos do vídeo; visto = segundos tocando de verdade
+  // sessão exata do celular/PC (código gerado pelo app) → linha do watch_log + eventos de pulo [hora, de, para, como, pulando]
+  `CREATE TABLE IF NOT EXISTS watch_sid (sid TEXT PRIMARY KEY, id INTEGER NOT NULL, mac TEXT NOT NULL, ev TEXT NOT NULL DEFAULT '[]')`,
   `CREATE TABLE IF NOT EXISTS watch_tr (id INTEGER PRIMARY KEY, pos0 INTEGER NOT NULL DEFAULT 0, tr TEXT NOT NULL DEFAULT '[]', visto INTEGER NOT NULL DEFAULT 0, la INTEGER NOT NULL DEFAULT 0, lp INTEGER NOT NULL DEFAULT 0, pz INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS device_cat_block (mac TEXT NOT NULL, sig TEXT NOT NULL, tipo TEXT NOT NULL, cat_id TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (mac, sig, tipo, cat_id))`,
   `CREATE TABLE IF NOT EXISTS chan_test (pid INTEGER NOT NULL, stream_id TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL DEFAULT 0, detalhe TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (pid, stream_id))`,

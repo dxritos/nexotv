@@ -12,13 +12,14 @@ export async function onRequestPost({ request, env }) {
   const data = {
     screen: clip(body.screen, 30),
     version: clip(body.version, 20),
-    playing: p && p.t ? { k: clip(p.k, 10), t: clip(p.t, 120), s: clip(p.s, 120), pos: Number(p.pos) || 0, dur: Number(p.dur) || 0, paused: !!p.paused } : null,
+    playing: p && p.t ? { k: clip(p.k, 10), t: clip(p.t, 120), s: clip(p.s, 120), pos: Number(p.pos) || 0, dur: Number(p.dur) || 0, paused: !!p.paused, ...(p.sid ? { sid: clip(p.sid, 40) } : {}) } : null,
   };
   const d = await db(env);
   await d.prepare('INSERT INTO device_status (mac, at, data) VALUES (?, ?, ?) ON CONFLICT(mac) DO UPDATE SET at = excluded.at, data = excluded.data')
     .bind(a.mac, now(), JSON.stringify(data)).run();
   await d.prepare('UPDATE devices SET last_seen = ? WHERE mac = ? AND last_seen < ?').bind(now(), a.mac, now() - 120).run();
-  try { await registrarAssistido(d, a.mac, data.playing); } catch { /* histórico é opcional */ }
+  // app novo (celular/PC) manda o código da sessão: os trechos exatos chegam por /api/trechos; aqui só o "Agora"
+  if (!data.playing?.sid) { try { await registrarAssistido(d, a.mac, data.playing); } catch { /* histórico é opcional */ } }
   return json({ ok: true });
 }
 
