@@ -165,7 +165,7 @@ export async function onRequestGet({ request, env }) {
       acessosErrados: await um('SELECT COUNT(*) AS n FROM admin_log WHERE ok = 0 AND at > ?', t - 7 * 86400),
       ocultos: await um('SELECT COUNT(*) AS n FROM chan_hide'),
       assistindo: await um("SELECT COUNT(*) AS n FROM device_status WHERE at > ? AND data LIKE '%\"t\":\"%'", t - 150),
-      minutos24: Math.round((await um('SELECT COALESCE(SUM(fim - ini), 0) AS n FROM watch_log WHERE ini > ?', t - 86400)) / 60),
+      minutos24: Math.round((await um('SELECT COALESCE(SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END), 0) AS n FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE w.ini > ?', t - 86400)) / 60),
     });
   }
 
@@ -185,11 +185,12 @@ export async function onRequestGet({ request, env }) {
     const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, x.tr, x.visto
       FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
     for (const r of linhas) { try { r.tr = r.tr ? JSON.parse(r.tr) : null; } catch { r.tr = null; } }
-    const { results: porDia } = await d.prepare(`SELECT CAST((w.ini - 10800) / 86400 AS INTEGER) AS dia, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n FROM watch_log w WHERE ${W} GROUP BY dia`).bind(...args).all();
-    const { results: topo } = await d.prepare(`SELECT w.t, w.k, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w WHERE ${W} GROUP BY w.t, w.k ORDER BY seg DESC LIMIT 10`).bind(...args).all();
-    const { results: porAparelho } = await d.prepare(`SELECT w.mac, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n
-      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac WHERE ${W} GROUP BY w.mac ORDER BY seg DESC LIMIT 20`).bind(...args).all();
-    const tot = await d.prepare(`SELECT COALESCE(SUM(w.fim - w.ini), 0) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.t) AS titulos, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w WHERE ${W}`).bind(...args).first();
+    // tempo = segundos tocando de verdade (sem pausa); sessões antigas sem trechos usam fim - início
+    const { results: porDia } = await d.prepare(`SELECT CAST((w.ini - 10800) / 86400 AS INTEGER) AS dia, SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END) AS seg, COUNT(*) AS n FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} GROUP BY dia`).bind(...args).all();
+    const { results: topo } = await d.prepare(`SELECT w.t, w.k, SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} GROUP BY w.t, w.k ORDER BY seg DESC LIMIT 10`).bind(...args).all();
+    const { results: porAparelho } = await d.prepare(`SELECT w.mac, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END) AS seg, COUNT(*) AS n
+      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} GROUP BY w.mac ORDER BY seg DESC LIMIT 20`).bind(...args).all();
+    const tot = await d.prepare(`SELECT COALESCE(SUM(CASE WHEN x.id IS NULL THEN w.fim - w.ini ELSE x.visto END), 0) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.t) AS titulos, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W}`).bind(...args).first();
     // dia = dia do calendário no horário de Brasília (UTC-3)
     return json({ days, since, linhas, porDia, topo, porAparelho, tot, hoje: Math.floor((now() - 10800) / 86400), now: now() });
   }
