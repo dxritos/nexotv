@@ -48,9 +48,11 @@ async function registrarAssistido(d, mac, p) {
   }
 }
 
-// Trechos assistidos (minutagem do vídeo). O app manda a posição ~1×/min e ao pausar/voltar:
-// - andou o esperado desde o último aviso (até 2,2× por causa do 2×) → estica o trecho atual;
-// - pulou (avançou/voltou demais) ou voltou de pausa em outro ponto → começa trecho novo.
+// Trechos assistidos (minutagem do vídeo). O app manda a posição ~1×/min e ao pausar/voltar.
+// Cada trecho = [de, até, hora, modo], comparando quanto o vídeo andou com quanto o relógio andou desde o aviso anterior:
+//   modo 0 = normal (até 1,4×) · 2 = velocidade 2× (1,4× a 2,4×) · 9 = pulando (setas/toque duplo: 2,4× a 12×).
+//   Mais que 12× = salto (arrastou a barra): começa trecho novo no ponto novo e o meio fica sem marcar.
+//   Voltou para trás ou voltou de pausa em outro ponto = trecho novo.
 // visto = segundos tocando de verdade (pausa não conta). Canal ao vivo: só o tempo, sem minutagem.
 function trecho(x, pos, t, pausado, vivo) {
   let tr = [];
@@ -60,10 +62,19 @@ function trecho(x, pos, t, pausado, vivo) {
   if (!x.pz) visto += Math.min(passou, 900); // estava tocando desde o último aviso
   if (vivo) return { tr: [], visto };
   const u = tr[tr.length - 1];
-  const delta = pos - (x.lp || 0);
-  const continua = u && (x.pz ? Math.abs(pos - u[1]) <= 15 : delta >= -5 && delta <= passou * 2.2 + 15);
-  if (continua) u[1] = Math.max(u[1], pos);
-  else tr.push([pos, pos, t]);
-  if (tr.length > 40) tr = tr.slice(-40);
+  const lp = x.lp || 0, delta = pos - lp;
+  const novo = (de, ate, m) => tr.push([de, ate, t, m]);
+  const esticar = (m, de, ate) => {
+    if (u && (u[3] || 0) === m && Math.abs(u[1] - de) <= 15) u[1] = Math.max(u[1], ate);
+    else novo(de, ate, m);
+  };
+  if (!u) novo(pos, pos, 0);
+  else if (x.pz) { if (Math.abs(pos - u[1]) <= 15) u[1] = Math.max(u[1], pos); else novo(pos, pos, 0); } // mexeu na barra pausado = salto
+  else if (delta < -5) novo(pos, pos, 0);                                // voltou para trás
+  else if (delta <= passou * 1.4 + 10) esticar(0, lp, pos);              // normal
+  else if (delta <= passou * 2.4 + 10) esticar(2, lp, pos);              // 2×
+  else if (delta <= passou * 12 + 30) esticar(9, lp, pos);               // pulando
+  else novo(pos, pos, 0);                                                // salto (arrastou)
+  if (tr.length > 60) tr = tr.slice(-60);
   return { tr, visto };
 }

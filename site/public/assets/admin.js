@@ -1096,26 +1096,37 @@ const hm = (t) => new Date(t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digi
 const vistoDe = (x) => (x.visto != null && x.tr ? x.visto : x.fim - x.ini);
 function trechosDe(x) {
   if (x.k === 'live' || !(x.dur > 0)) return { segs: [], aprox: false };
-  if (x.tr && x.tr.length) return { segs: x.tr.map((t) => [t[0], Math.max(t[0], t[1]), t[2] || 0]).filter((t, i, a) => t[1] - t[0] >= 5 || a.length === 1), aprox: false };
-  return { segs: [[Math.max(0, x.pos - (x.fim - x.ini)), x.pos, x.ini]], aprox: true };
+  if (x.tr && x.tr.length) return { segs: x.tr.map((t) => [t[0], Math.max(t[0], t[1]), t[2] || 0, t[3] || 0]).filter((t, i, a) => t[1] - t[0] >= 5 || a.length === 1), aprox: false };
+  return { segs: [[Math.max(0, x.pos - (x.fim - x.ini)), x.pos, x.ini, 0]], aprox: true };
 }
 const pctDe = (v, dur) => Math.max(0, Math.min(100, (v / dur) * 100)).toFixed(2);
 // barra do vídeo inteiro: roxo = trechos vistos, traço branco = onde parou
 function barraTl(segs, dur, pos, { aprox = false } = {}) {
-  const tr = (t) => `<i class="tl-v" data-x="${pctDe(t[0], dur)}" data-w="${Math.max(0.6, pctDe(t[1] - t[0], dur))}" title="${mmss(t[0])} – ${mmss(t[1])}"></i>`;
+  const tr = (t) => `<i class="tl-v${t[3] === 2 ? ' m2' : t[3] === 9 ? ' m9' : ''}" data-x="${pctDe(t[0], dur)}" data-w="${Math.max(0.6, pctDe(t[1] - t[0], dur))}" title="${MODO_TR[t[3] || 0]}${mmss(t[0])} – ${mmss(t[1])}"></i>`;
   return `<span class="tl${aprox ? ' aprox' : ''}">${segs.map(tr).join('')}${pos != null ? `<b class="tl-pos" data-x="${pctDe(pos, dur)}"></b>` : ''}</span>`;
 }
+const MODO_TR = { 0: '', 2: '2× · ', 9: 'pulando · ' };
 function resumoTr(x) {
   const { segs, aprox } = trechosDe(x);
   if (!segs.length) return '';
   const fimPct = Math.round((x.pos / x.dur) * 100);
+  const soma = (m) => segs.filter((t) => (t[3] || 0) === m).reduce((a, t) => a + t[1] - t[0], 0);
+  const direto = soma(0), dois = soma(2), pulando = soma(9);
   const chips = segs.map((t, i) => {
     const ant = i > 0 ? segs[i - 1][1] : null;
-    const salto = ant != null && Math.abs(t[0] - ant) > 20 ? `<span class="tr-pulo">${t[0] > ant ? 'avançou' : 'voltou'} ${mmss(ant)} → ${mmss(t[0])}</span>` : '';
-    return `${salto}<span class="tr-chip${aprox ? ' aprox' : ''}">${aprox ? '≈ ' : ''}${mmss(t[0])} – ${mmss(t[1])}${t[2] && !aprox ? `<small>às ${hm(t[2])}</small>` : ''}</span>`;
+    const salto = ant != null && Math.abs(t[0] - ant) > 20 ? `<span class="tr-pulo">${t[0] > ant ? 'saltou' : 'voltou'} ${mmss(ant)} → ${mmss(t[0])}</span>` : '';
+    const m = t[3] || 0;
+    return `${salto}<span class="tr-chip${aprox ? ' aprox' : ''}${m === 2 ? ' m2' : m === 9 ? ' m9' : ''}">${aprox ? '≈ ' : ''}${m === 2 ? '<em>2×</em>' : m === 9 ? '<em>pulando</em>' : ''}${mmss(t[0])} – ${mmss(t[1])}${t[2] && !aprox ? `<small>às ${hm(t[2])}</small>` : ''}</span>`;
   }).join('');
+  const ini = Math.min(...segs.map((t) => t[0])), fim = Math.max(...segs.map((t) => t[1]));
+  const partes = [`direto <b>${tempoVisto(direto)}</b> do filme`];
+  if (dois) partes.push(`em 2× <b>${tempoVisto(dois)}</b> do filme`);
+  if (pulando) partes.push(`pulando <b>${tempoVisto(pulando)}</b> do filme`);
+  const passou = !aprox && (dois || pulando || segs.length > 1)
+    ? `<p class="tr-passou">Passou por <b>${mmss(ini)} → ${mmss(fim)}</b> · ${partes.join(' · ')}</p>` : '';
   return `<div class="tr-wrap">
     <div class="tr-bar">${barraTl(segs, x.dur, x.pos, { aprox })}<span class="tr-ends"><span>0:00</span><span>${mmss(x.dur)}</span></span></div>
+    ${passou}
     <div class="tr-chips">${chips}<span class="tr-fim">${fimPct >= 92 ? 'Terminou' : `Parou em <b>${mmss(x.pos)}</b> de ${mmss(x.dur)} (${fimPct}%)`}</span></div>
     ${aprox ? '<p class="tr-aviso">Sessão antiga: trecho estimado pelo tempo assistido.</p>' : ''}
   </div>`;
@@ -1183,7 +1194,7 @@ $('#as-csv').addEventListener('click', () => {
   if (!as.linhas.length) return aviso('Nada para exportar.');
   const c = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const linhas = [['inicio', 'fim', 'tipo', 'titulo', 'detalhe', 'aparelho', 'mac', 'minutos_assistidos', 'trechos', 'parou_em', 'duracao'].join(';')]
-    .concat(as.linhas.map((x) => [fmt(x.ini), fmt(x.fim), KIND_AS[x.k] || x.k, x.t, x.s, nameOf(devByMac(x.mac) || x), x.mac, Math.round(vistoDe(x) / 60), trechosDe(x).segs.map((t) => `${mmss(t[0])}-${mmss(t[1])}`).join(' | '), x.dur ? mmss(x.pos) : '', x.dur ? mmss(x.dur) : ''].map(c).join(';')));
+    .concat(as.linhas.map((x) => [fmt(x.ini), fmt(x.fim), KIND_AS[x.k] || x.k, x.t, x.s, nameOf(devByMac(x.mac) || x), x.mac, Math.round(vistoDe(x) / 60), trechosDe(x).segs.map((t) => `${t[3] === 2 ? '2x ' : t[3] === 9 ? 'pulando ' : ''}${mmss(t[0])}-${mmss(t[1])}`).join(' | '), x.dur ? mmss(x.pos) : '', x.dur ? mmss(x.dur) : ''].map(c).join(';')));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv' }));
   a.download = `nexotv-assistidos-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
@@ -1199,16 +1210,18 @@ function gruposVistos(linhas) {
     const dur = Math.max(...ss.map((x) => x.dur || 0));
     let cob = '', barra = '';
     if (u.k !== 'live' && dur > 0) {
-      const todos = ss.flatMap((x) => trechosDe(x).segs).sort((a, b) => a[0] - b[0]);
-      const un = [];
-      for (const t of todos) { const l = un[un.length - 1]; if (l && t[0] <= l[1] + 10) l[1] = Math.max(l[1], t[1]); else un.push([t[0], t[1]]); }
-      const pct = Math.min(100, Math.round((un.reduce((a, t) => a + t[1] - t[0], 0) / dur) * 100));
-      cob = `<small class="vg-cob">${pct}% do vídeo visto · parou em ${mmss(u.pos)} de ${mmss(dur)}</small>`;
-      barra = `<div class="tr-bar">${barraTl(un, dur, u.pos, { aprox: ss.every((x) => trechosDe(x).aprox) })}</div>`;
+      const todos = ss.flatMap((x) => trechosDe(x).segs);
+      const juntar = (lista) => { const un = []; for (const t of [...lista].sort((a, b) => a[0] - b[0])) { const l = un[un.length - 1]; if (l && t[0] <= l[1] + 10) l[1] = Math.max(l[1], t[1]); else un.push([t[0], t[1]]); } return un; };
+      const pctDe2 = (un) => Math.min(100, Math.round((un.reduce((a, t) => a + t[1] - t[0], 0) / dur) * 100));
+      const tudo = juntar(todos), direto = juntar(todos.filter((t) => (t[3] || 0) !== 9));
+      const pT = pctDe2(tudo), pD = pctDe2(direto);
+      cob = `<small class="vg-cob">${pD}% visto${pT > pD ? ` · ${pT}% passou na tela (com pulos)` : ''} · parou em ${mmss(u.pos)} de ${mmss(dur)}</small>`;
+      const camadas = [...juntar(todos.filter((t) => t[3] === 9)).map((t) => [...t, 0, 9]), ...juntar(todos.filter((t) => t[3] === 2)).map((t) => [...t, 0, 2]), ...juntar(todos.filter((t) => !t[3])).map((t) => [...t, 0, 0])];
+      barra = `<div class="tr-bar">${barraTl(camadas, dur, u.pos, { aprox: ss.every((x) => trechosDe(x).aprox) })}</div>`;
     }
     const sessoes = ss.map((x) => {
       const { segs, aprox } = trechosDe(x);
-      const tr = segs.length ? segs.map((t) => `${aprox ? '≈ ' : ''}${mmss(t[0])}–${mmss(t[1])}`).join(', ') : 'ao vivo';
+      const tr = segs.length ? segs.map((t) => `${aprox ? '≈ ' : ''}${t[3] === 2 ? '2× ' : t[3] === 9 ? 'pulando ' : ''}${mmss(t[0])}–${mmss(t[1])}`).join(', ') : 'ao vivo';
       return `<li><span>${new Date(x.ini * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm(x.ini)}</span><span class="vg-tr">${tr}</span><b>${tempoVisto(vistoDe(x))}</b></li>`;
     }).join('');
     return `<details class="vg"><summary><span class="bk-t"><b>${esc(u.t)}</b><small>${KIND_AS[u.k] || 'Vídeo'}${u.s ? ' · ' + esc(u.s) : ''} · ${fmt(u.fim)}</small>${cob}</span><span class="vt">${tempoVisto(visto)}<small>${ss.length === 1 ? '1 sessão' : ss.length + ' sessões'}</small></span></summary>${barra}<ul class="vg-s">${sessoes}</ul></details>`;

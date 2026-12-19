@@ -525,3 +525,10 @@ button.rk { cursor: pointer; } button.rk:hover { background: rgba(255, 255, 255,
 .vg > summary .bk-t b { font-size: 14px; }
 .vg > summary .bk-t small { display: block; color: var(--mute); font-size: 12.5px; }
 .vg > summary .bk-t small.vg-cob { color: var(--accent-2); }
+/* modos do trecho: 2× = roxo claro listrado; pulando = faixa clara (passou na tela, não foi visto direto) */
+.tl-v.m2 { background: repeating-linear-gradient(135deg, var(--accent-2) 0 5px, rgba(155, 133, 255, .55) 5px 9px); }
+.tl-v.m9 { background: rgba(155, 133, 255, .28); box-shadow: inset 0 0 0 1px rgba(155, 133, 255, .45); }
+.tr-chip em { font-style: normal; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--accent-2); }
+.tr-chip.m9 { background: rgba(155, 133, 255, .10); box-shadow: inset 0 0 0 1px rgba(155, 133, 255, .35); }
+.tr-passou { margin: 0; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.tr-passou b { color: var(--ink); font-weight: 600; }
