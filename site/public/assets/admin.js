@@ -1106,28 +1106,59 @@ function barraTl(segs, dur, pos, { aprox = false } = {}) {
   return `<span class="tl${aprox ? ' aprox' : ''}">${segs.map(tr).join('')}${pos != null ? `<b class="tl-pos" data-x="${pctDe(pos, dur)}"></b>` : ''}</span>`;
 }
 const MODO_TR = { 0: '', 2: '2× · ', 9: 'pulando · ' };
+// análise da sessão: voltas para trás, saltos, trechos revistos (o que passou de novo na tela) e a sequência do que aconteceu
+function analisar(segs) {
+  const voltas = [], saltos = [], rev = [];
+  const vistos = []; // união do que já tinha passado antes de cada trecho
+  for (let i = 0; i < segs.length; i++) {
+    const t = segs[i];
+    if (i > 0) {
+      const ant = segs[i - 1][1];
+      if (t[0] < ant - 5) voltas.push({ de: ant, para: t[0], em: t[2] });
+      else if (t[0] > ant + 20) saltos.push({ de: ant, para: t[0], em: t[2] });
+    }
+    for (const v of vistos) { const a = Math.max(t[0], v[0]), b = Math.min(t[1], v[1]); if (b - a >= 3) rev.push([a, b]); }
+    vistos.push([t[0], t[1]]);
+  }
+  const revUn = [];
+  for (const r of rev.sort((a, b) => a[0] - b[0])) { const l = revUn[revUn.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else revUn.push([...r]); }
+  return { voltas, saltos, rev: revUn, revSeg: revUn.reduce((a, r) => a + r[1] - r[0], 0) };
+}
 function resumoTr(x) {
   const { segs, aprox } = trechosDe(x);
   if (!segs.length) return '';
   const fimPct = Math.round((x.pos / x.dur) * 100);
   const soma = (m) => segs.filter((t) => (t[3] || 0) === m).reduce((a, t) => a + t[1] - t[0], 0);
   const direto = soma(0), dois = soma(2), pulando = soma(9);
-  const chips = segs.map((t, i) => {
-    const ant = i > 0 ? segs[i - 1][1] : null;
-    const salto = ant != null && Math.abs(t[0] - ant) > 20 ? `<span class="tr-pulo">${t[0] > ant ? 'saltou' : 'voltou'} ${mmss(ant)} → ${mmss(t[0])}</span>` : '';
-    const m = t[3] || 0;
-    return `${salto}<span class="tr-chip${aprox ? ' aprox' : ''}${m === 2 ? ' m2' : m === 9 ? ' m9' : ''}">${aprox ? '≈ ' : ''}${m === 2 ? '<em>2×</em>' : m === 9 ? '<em>pulando</em>' : ''}${mmss(t[0])} – ${mmss(t[1])}${t[2] && !aprox ? `<small>às ${hm(t[2])}</small>` : ''}</span>`;
-  }).join('');
+  const an = aprox ? { voltas: [], saltos: [], rev: [], revSeg: 0 } : analisar(segs);
   const ini = Math.min(...segs.map((t) => t[0])), fim = Math.max(...segs.map((t) => t[1]));
-  const partes = [`direto <b>${tempoVisto(direto)}</b> do filme`];
-  if (dois) partes.push(`em 2× <b>${tempoVisto(dois)}</b> do filme`);
-  if (pulando) partes.push(`pulando <b>${tempoVisto(pulando)}</b> do filme`);
-  const passou = !aprox && (dois || pulando || segs.length > 1)
-    ? `<p class="tr-passou">Passou por <b>${mmss(ini)} → ${mmss(fim)}</b> · ${partes.join(' · ')}</p>` : '';
+  // números da sessão (só o que aconteceu)
+  const st = [`<span class="st"><i>▶</i>direto <b>${tempoVisto(direto)}</b></span>`];
+  if (dois) st.push(`<span class="st m2"><i>2×</i><b>${tempoVisto(dois)}</b> do filme</span>`);
+  if (pulando) st.push(`<span class="st m9"><i>»</i>pulando <b>${tempoVisto(pulando)}</b> do filme</span>`);
+  if (an.voltas.length) st.push(`<span class="st rw"><i>↶</i>voltou <b>${an.voltas.length}×</b>${an.revSeg >= 5 ? ` · reviu <b>${tempoVisto(an.revSeg)}</b>` : ''}</span>`);
+  if (an.saltos.length) st.push(`<span class="st sl"><i>↷</i>saltou <b>${an.saltos.length}×</b></span>`);
+  // barra: trechos por modo, revisto por cima, setinhas onde voltou
+  const marcas = an.rev.map((r) => `<i class="tl-rv" data-x="${pctDe(r[0], x.dur)}" data-w="${Math.max(0.6, pctDe(r[1] - r[0], x.dur))}" title="revisto ${mmss(r[0])} – ${mmss(r[1])}"></i>`).join('')
+    + an.voltas.map((v) => `<b class="tl-rw" data-x="${pctDe(v.para, x.dur)}" title="voltou ${mmss(v.de)} → ${mmss(v.para)}"></b>`).join('');
+  const barra = barraTl(segs, x.dur, x.pos, { aprox }).replace(/<\/span>$/, `${marcas}</span>`);
+  // sequência
+  const linhas = [];
+  segs.forEach((t, i) => {
+    const v = an.voltas.find((e) => e.em === t[2] && e.para === t[0]);
+    const sl = an.saltos.find((e) => e.em === t[2] && e.para === t[0]);
+    if (v) linhas.push(['rw', t[2], `Voltou <b>${mmss(v.de)} → ${mmss(v.para)}</b>`, `−${mmss(v.de - v.para)}`]);
+    if (sl) linhas.push(['sl', t[2], `Saltou <b>${mmss(sl.de)} → ${mmss(sl.para)}</b>`, `+${mmss(sl.para - sl.de)}`]);
+    const m = t[3] || 0;
+    const nome = m === 2 ? 'Em 2×' : m === 9 ? 'Pulando' : i === 0 ? 'Começou' : 'Assistiu';
+    linhas.push([m === 2 ? 'm2' : m === 9 ? 'm9' : 'v', t[2], `${nome} <b>${mmss(t[0])} – ${mmss(t[1])}</b>`, t[1] > t[0] ? mmss(t[1] - t[0]) : '']);
+  });
+  linhas.push(['fim', x.fim, fimPct >= 92 ? '<b>Terminou</b>' : `Parou em <b>${mmss(x.pos)}</b> de ${mmss(x.dur)}`, `${fimPct}%`]);
+  const seq = aprox ? '' : `<details class="tr-seq-d"${segs.length > 1 ? ' open' : ''}><summary>O que aconteceu (${linhas.length - 1} trecho${linhas.length - 1 === 1 ? '' : 's'}/evento${linhas.length - 1 === 1 ? '' : 's'})</summary><ol class="tr-seq">${linhas.map((l) => `<li class="${l[0]}"><span class="sq-h">${l[1] ? hm(l[1]) : ''}</span><span class="sq-i"></span><span class="sq-t">${l[2]}</span><span class="sq-d">${l[3]}</span></li>`).join('')}</ol></details>`;
   return `<div class="tr-wrap">
-    <div class="tr-bar">${barraTl(segs, x.dur, x.pos, { aprox })}<span class="tr-ends"><span>0:00</span><span>${mmss(x.dur)}</span></span></div>
-    ${passou}
-    <div class="tr-chips">${chips}<span class="tr-fim">${fimPct >= 92 ? 'Terminou' : `Parou em <b>${mmss(x.pos)}</b> de ${mmss(x.dur)} (${fimPct}%)`}</span></div>
+    <div class="tr-bar">${barra}<span class="tr-ends"><span>0:00</span><span>${aprox ? '' : `passou por ${mmss(ini)} → ${mmss(fim)}`}</span><span>${mmss(x.dur)}</span></span></div>
+    <div class="tr-st">${aprox ? `<span class="st"><i>≈</i>${mmss(ini)} – ${mmss(fim)}</span>` : st.join('')}<span class="tr-fim">${fimPct >= 92 ? 'Terminou' : `Parou em <b>${mmss(x.pos)}</b> (${fimPct}%)`}</span></div>
+    ${seq}
     ${aprox ? '<p class="tr-aviso">Sessão antiga: trecho estimado pelo tempo assistido.</p>' : ''}
   </div>`;
 }
@@ -1146,7 +1177,7 @@ function cartaoAs(x) {
 }
 function listaAs(linhas, hoje) {
   if (!linhas.length) return '<p class="empty">Nada assistido com esse filtro. O registro começa quando alguém assiste com o app atualizado.</p>';
-  let html = '', dia = null;
+  let html = '<div class="tr-leg"><span><i class="lg v"></i>visto</span><span><i class="lg m2"></i>2×</span><span><i class="lg m9"></i>pulando (setas)</span><span><i class="lg rv"></i>revisto</span><span><i class="lg rw"></i>voltou para</span><span><i class="lg fim"></i>onde parou</span><span>buraco = saltou (arrastou a barra)</span></div>', dia = null;
   for (const x of linhas) {
     const dd = Math.floor((x.ini - FUSO) / DIA_S);
     if (dd !== dia) { if (dia !== null) html += '</div>'; dia = dd; html += `<h3 class="as-dia">${esc(rotuloDia(dd, hoje))}</h3><div class="as-grupo">`; }
@@ -1215,7 +1246,8 @@ function gruposVistos(linhas) {
       const pctDe2 = (un) => Math.min(100, Math.round((un.reduce((a, t) => a + t[1] - t[0], 0) / dur) * 100));
       const tudo = juntar(todos), direto = juntar(todos.filter((t) => (t[3] || 0) !== 9));
       const pT = pctDe2(tudo), pD = pctDe2(direto);
-      cob = `<small class="vg-cob">${pD}% visto${pT > pD ? ` · ${pT}% passou na tela (com pulos)` : ''} · parou em ${mmss(u.pos)} de ${mmss(dur)}</small>`;
+      const nV = ss.reduce((a, x) => a + (trechosDe(x).aprox ? 0 : analisar(trechosDe(x).segs).voltas.length), 0);
+      cob = `<small class="vg-cob">${pD}% visto${pT > pD ? ` · ${pT}% passou na tela (com pulos)` : ''}${nV ? ` · voltou ${nV}×` : ''} · parou em ${mmss(u.pos)} de ${mmss(dur)}</small>`;
       const camadas = [...juntar(todos.filter((t) => t[3] === 9)).map((t) => [...t, 0, 9]), ...juntar(todos.filter((t) => t[3] === 2)).map((t) => [...t, 0, 2]), ...juntar(todos.filter((t) => !t[3])).map((t) => [...t, 0, 0])];
       barra = `<div class="tr-bar">${barraTl(camadas, dur, u.pos, { aprox: ss.every((x) => trechosDe(x).aprox) })}</div>`;
     }
