@@ -29,10 +29,41 @@ async function registrarAssistido(d, mac, p) {
   const t = now();
   const ult = await d.prepare('SELECT id, k, t, s, fim FROM watch_log WHERE mac = ? ORDER BY id DESC LIMIT 1').bind(mac).first();
   const mesmo = ult && ult.t === p.t && ult.s === (p.s || '') && t - ult.fim < 600;
+  const pos = Math.floor(p.pos || 0);
   if (mesmo) {
-    if (!p.paused) await d.prepare('UPDATE watch_log SET fim = ?, pos = ?, dur = ? WHERE id = ?').bind(t, Math.floor(p.pos || 0), Math.floor(p.dur || 0), ult.id).run();
+    if (!p.paused) await d.prepare('UPDATE watch_log SET fim = ?, pos = ?, dur = ? WHERE id = ?').bind(t, pos, Math.floor(p.dur || 0), ult.id).run();
+    const x = await d.prepare('SELECT tr, visto, la, lp, pz FROM watch_tr WHERE id = ?').bind(ult.id).first();
+    if (x) {
+      const r = trecho(x, pos, t, !!p.paused, p.k === 'live');
+      await d.prepare('UPDATE watch_tr SET tr = ?, visto = ?, la = ?, lp = ?, pz = ? WHERE id = ?').bind(JSON.stringify(r.tr), r.visto, t, pos, p.paused ? 1 : 0, ult.id).run();
+    }
   } else {
-    await d.prepare('INSERT INTO watch_log (mac, k, t, s, ini, fim, pos, dur) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(mac, p.k || '', p.t, p.s || '', t, t, Math.floor(p.pos || 0), Math.floor(p.dur || 0)).run();
-    if (Math.random() < 0.02) await d.prepare('DELETE FROM watch_log WHERE ini < ?').bind(t - 90 * 86400).run();
+    const r = await d.prepare('INSERT INTO watch_log (mac, k, t, s, ini, fim, pos, dur) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(mac, p.k || '', p.t, p.s || '', t, t, pos, Math.floor(p.dur || 0)).run();
+    const id = r.meta?.last_row_id;
+    if (id) await d.prepare('INSERT OR REPLACE INTO watch_tr (id, pos0, tr, visto, la, lp, pz) VALUES (?, ?, ?, 0, ?, ?, ?)').bind(id, pos, JSON.stringify([[pos, pos, t]]), t, pos, p.paused ? 1 : 0).run();
+    if (Math.random() < 0.02) {
+      await d.prepare('DELETE FROM watch_log WHERE ini < ?').bind(t - 90 * 86400).run();
+      await d.prepare('DELETE FROM watch_tr WHERE id NOT IN (SELECT id FROM watch_log)').run();
+    }
   }
+}
+
+// Trechos assistidos (minutagem do vídeo). O app manda a posição ~1×/min e ao pausar/voltar:
+// - andou o esperado desde o último aviso (até 2,2× por causa do 2×) → estica o trecho atual;
+// - pulou (avançou/voltou demais) ou voltou de pausa em outro ponto → começa trecho novo.
+// visto = segundos tocando de verdade (pausa não conta). Canal ao vivo: só o tempo, sem minutagem.
+function trecho(x, pos, t, pausado, vivo) {
+  let tr = [];
+  try { tr = JSON.parse(x.tr || '[]'); } catch { tr = []; }
+  const passou = Math.max(0, t - (x.la || t));
+  let visto = x.visto || 0;
+  if (!x.pz) visto += Math.min(passou, 900); // estava tocando desde o último aviso
+  if (vivo) return { tr: [], visto };
+  const u = tr[tr.length - 1];
+  const delta = pos - (x.lp || 0);
+  const continua = u && (x.pz ? Math.abs(pos - u[1]) <= 15 : delta >= -5 && delta <= passou * 2.2 + 15);
+  if (continua) u[1] = Math.max(u[1], pos);
+  else tr.push([pos, pos, t]);
+  if (tr.length > 40) tr = tr.slice(-40);
+  return { tr, visto };
 }

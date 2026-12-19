@@ -181,8 +181,10 @@ export async function onRequestGet({ request, env }) {
     const busca = String(q.get('q') || '').trim().slice(0, 60);
     if (busca) { onde.push('(w.t LIKE ? OR w.s LIKE ?)'); args.push(`%${busca}%`, `%${busca}%`); }
     const W = onde.join(' AND ');
-    const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind
-      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
+    // tr/visto: trechos com minutagem (sessões gravadas antes disso vêm sem; o painel estima pelo tempo)
+    const { results: linhas } = await d.prepare(`SELECT w.id, w.mac, w.k, w.t, w.s, w.ini, w.fim, w.pos, w.dur, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, x.tr, x.visto
+      FROM watch_log w LEFT JOIN device_meta m ON m.mac = w.mac LEFT JOIN watch_tr x ON x.id = w.id WHERE ${W} ORDER BY w.ini DESC LIMIT 300`).bind(...args).all();
+    for (const r of linhas) { try { r.tr = r.tr ? JSON.parse(r.tr) : null; } catch { r.tr = null; } }
     const { results: porDia } = await d.prepare(`SELECT CAST((w.ini - 10800) / 86400 AS INTEGER) AS dia, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n FROM watch_log w WHERE ${W} GROUP BY dia`).bind(...args).all();
     const { results: topo } = await d.prepare(`SELECT w.t, w.k, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n, COUNT(DISTINCT w.mac) AS aparelhos FROM watch_log w WHERE ${W} GROUP BY w.t, w.k ORDER BY seg DESC LIMIT 10`).bind(...args).all();
     const { results: porAparelho } = await d.prepare(`SELECT w.mac, COALESCE(m.label, '') AS label, COALESCE(m.kind, 'tv') AS kind, SUM(w.fim - w.ini) AS seg, COUNT(*) AS n

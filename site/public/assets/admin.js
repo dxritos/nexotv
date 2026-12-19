@@ -1090,21 +1090,58 @@ function rankTitulos(topo) {
   return topo.map((x, i) => `<div class="rk"><span class="rk-n">${i + 1}</span><span class="rk-t"><b>${esc(x.t)}</b><small>${KIND_AS[x.k] || 'Vídeo'} · ${tempoVisto(x.seg)}${x.aparelhos > 1 ? ` · ${x.aparelhos} aparelhos` : ''}</small><span class="rk-bar"><u data-w="${Math.round((x.seg / max) * 100)}"></u></span></span></div>`).join('');
 }
 let as = { days: 7, k: '', linhas: [] };
-function progressoAs(x) {
-  if (x.k === 'live') return '<span class="badge info">Ao vivo</span>';
-  if (!(x.dur > 0)) return '<span class="muted">—</span>';
-  const pct = Math.min(100, Math.round((x.pos / x.dur) * 100));
-  return `<span class="np-prog"><span class="np-bar"><i data-w="${pct}"></i></span><span class="muted">${pct >= 92 ? 'Terminou' : pct + '%'}</span></span>`;
+// minutagem: trechos do vídeo vistos em cada sessão (tr = [[de, até, hora]]). Sessões antigas (sem tr) = estimativa pelo tempo
+const mmss = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+const hm = (t) => new Date(t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const vistoDe = (x) => (x.visto != null && x.tr ? x.visto : x.fim - x.ini);
+function trechosDe(x) {
+  if (x.k === 'live' || !(x.dur > 0)) return { segs: [], aprox: false };
+  if (x.tr && x.tr.length) return { segs: x.tr.map((t) => [t[0], Math.max(t[0], t[1]), t[2] || 0]).filter((t, i, a) => t[1] - t[0] >= 5 || a.length === 1), aprox: false };
+  return { segs: [[Math.max(0, x.pos - (x.fim - x.ini)), x.pos, x.ini]], aprox: true };
 }
-function linhaAs(x, i) {
+const pctDe = (v, dur) => Math.max(0, Math.min(100, (v / dur) * 100)).toFixed(2);
+// barra do vídeo inteiro: roxo = trechos vistos, traço branco = onde parou
+function barraTl(segs, dur, pos, { aprox = false } = {}) {
+  const tr = (t) => `<i class="tl-v" data-x="${pctDe(t[0], dur)}" data-w="${Math.max(0.6, pctDe(t[1] - t[0], dur))}" title="${mmss(t[0])} – ${mmss(t[1])}"></i>`;
+  return `<span class="tl${aprox ? ' aprox' : ''}">${segs.map(tr).join('')}${pos != null ? `<b class="tl-pos" data-x="${pctDe(pos, dur)}"></b>` : ''}</span>`;
+}
+function resumoTr(x) {
+  const { segs, aprox } = trechosDe(x);
+  if (!segs.length) return '';
+  const fimPct = Math.round((x.pos / x.dur) * 100);
+  const chips = segs.map((t, i) => {
+    const ant = i > 0 ? segs[i - 1][1] : null;
+    const salto = ant != null && Math.abs(t[0] - ant) > 20 ? `<span class="tr-pulo">${t[0] > ant ? 'avançou' : 'voltou'} ${mmss(ant)} → ${mmss(t[0])}</span>` : '';
+    return `${salto}<span class="tr-chip${aprox ? ' aprox' : ''}">${aprox ? '≈ ' : ''}${mmss(t[0])} – ${mmss(t[1])}${t[2] && !aprox ? `<small>às ${hm(t[2])}</small>` : ''}</span>`;
+  }).join('');
+  return `<div class="tr-wrap">
+    <div class="tr-bar">${barraTl(segs, x.dur, x.pos, { aprox })}<span class="tr-ends"><span>0:00</span><span>${mmss(x.dur)}</span></span></div>
+    <div class="tr-chips">${chips}<span class="tr-fim">${fimPct >= 92 ? 'Terminou' : `Parou em <b>${mmss(x.pos)}</b> de ${mmss(x.dur)} (${fimPct}%)`}</span></div>
+    ${aprox ? '<p class="tr-aviso">Sessão antiga: trecho estimado pelo tempo assistido.</p>' : ''}
+  </div>`;
+}
+function cartaoAs(x) {
   const d = devByMac(x.mac) || { mac: x.mac, label: x.label, kind: x.kind };
-  return `<tr class="click" data-i="${i}">
-    <td data-l="Quando" class="when">${fmt(x.ini)}<span class="sub">${ago(x.fim)}</span></td>
-    <td class="main full">${esc(x.t)}${x.s ? `<span class="sub">${esc(x.s)}</span>` : ''}</td>
-    <td data-l="Tipo"><span class="np-tag ${x.k === 'live' ? 'live' : ''}">${KIND_AS[x.k] || 'Vídeo'}</span></td>
-    <td data-l="Aparelho"><button class="linkish" type="button" data-ap="${esc(x.mac)}">${esc(nameOf(d))}</button></td>
-    <td data-l="Tempo" class="num">${tempoVisto(x.fim - x.ini)}</td>
-    <td data-l="Progresso">${progressoAs(x)}</td></tr>`;
+  const v = vistoDe(x);
+  return `<article class="as-card">
+    <div class="as-top">
+      <span class="np-tag ${x.k === 'live' ? 'live' : ''}">${KIND_AS[x.k] || 'Vídeo'}</span>
+      <span class="as-tit"><b>${esc(x.t)}</b>${x.s ? `<small>${esc(x.s)}</small>` : ''}</span>
+      <button class="linkish as-ap" type="button" data-ap="${esc(x.mac)}">${icon(d.kind)}<span>${esc(nameOf(d))}</span></button>
+    </div>
+    <div class="as-meta"><span>${hm(x.ini)} → ${hm(x.fim)}</span><span>assistiu <b>${tempoVisto(v)}</b></span>${x.fim - x.ini - v > 90 ? `<span class="muted">${tempoVisto(x.fim - x.ini - v)} pausado</span>` : ''}</div>
+    ${resumoTr(x)}
+  </article>`;
+}
+function listaAs(linhas, hoje) {
+  if (!linhas.length) return '<p class="empty">Nada assistido com esse filtro. O registro começa quando alguém assiste com o app atualizado.</p>';
+  let html = '', dia = null;
+  for (const x of linhas) {
+    const dd = Math.floor((x.ini - FUSO) / DIA_S);
+    if (dd !== dia) { if (dia !== null) html += '</div>'; dia = dd; html += `<h3 class="as-dia">${esc(rotuloDia(dd, hoje))}</h3><div class="as-grupo">`; }
+    html += cartaoAs(x);
+  }
+  return html + '</div>';
 }
 async function carregarAssistidos() {
   const p = { action: 'watched', days: as.days };
@@ -1129,7 +1166,7 @@ async function carregarAssistidos() {
     const maxA = Math.max(...w.porAparelho.map((x) => x.seg), 1);
     $('#as-devs-p').hidden = !!$('#as-dev').value || w.porAparelho.length < 2;
     $('#as-devs').innerHTML = w.porAparelho.map((x) => { const d = devByMac(x.mac) || x; return `<button class="rk rk-dev" type="button" data-ap="${esc(x.mac)}"><span class="ic-dev">${icon(d.kind)}</span><span class="rk-t"><b>${esc(nameOf(d))}</b><small>${tempoVisto(x.seg)} · ${x.n} sessão(ões)</small><span class="rk-bar"><u data-w="${Math.round((x.seg / maxA) * 100)}"></u></span></span></button>`; }).join('');
-    $('#as-list').innerHTML = tabela('tbl-as', ['Quando', 'Título', 'Tipo', 'Aparelho', '#Tempo', 'Progresso'], w.linhas.map(linhaAs), 'Nada assistido com esse filtro. O registro começa quando alguém assiste com o app atualizado.');
+    $('#as-list').innerHTML = listaAs(w.linhas, w.hoje);
     $('#nav-as').textContent = '';
   } catch (err) { $('#as-list').innerHTML = `<p class="empty err-txt">${esc(err.message)}</p>`; }
 }
@@ -1145,14 +1182,38 @@ $('#as-q').addEventListener('input', () => { clearTimeout(tAs); tAs = setTimeout
 $('#as-csv').addEventListener('click', () => {
   if (!as.linhas.length) return aviso('Nada para exportar.');
   const c = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const linhas = [['inicio', 'fim', 'tipo', 'titulo', 'detalhe', 'aparelho', 'mac', 'minutos', 'posicao', 'duracao'].join(';')]
-    .concat(as.linhas.map((x) => [fmt(x.ini), fmt(x.fim), KIND_AS[x.k] || x.k, x.t, x.s, nameOf(devByMac(x.mac) || x), x.mac, Math.round((x.fim - x.ini) / 60), fmtDur(x.pos), x.dur ? fmtDur(x.dur) : ''].map(c).join(';')));
+  const linhas = [['inicio', 'fim', 'tipo', 'titulo', 'detalhe', 'aparelho', 'mac', 'minutos_assistidos', 'trechos', 'parou_em', 'duracao'].join(';')]
+    .concat(as.linhas.map((x) => [fmt(x.ini), fmt(x.fim), KIND_AS[x.k] || x.k, x.t, x.s, nameOf(devByMac(x.mac) || x), x.mac, Math.round(vistoDe(x) / 60), trechosDe(x).segs.map((t) => `${mmss(t[0])}-${mmss(t[1])}`).join(' | '), x.dur ? mmss(x.pos) : '', x.dur ? mmss(x.dur) : ''].map(c).join(';')));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv' }));
   a.download = `nexotv-assistidos-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
 
+// aba do aparelho: um cartão por filme/episódio; a barra junta todas as sessões (o que já foi visto do vídeo)
+function gruposVistos(linhas) {
+  const m = new Map();
+  for (const x of linhas) { const c = `${x.k}|${x.t}|${x.s}`; if (!m.has(c)) m.set(c, []); m.get(c).push(x); }
+  return [...m.values()].slice(0, 40).map((ss) => {
+    const u = ss[0], visto = ss.reduce((a, x) => a + vistoDe(x), 0);
+    const dur = Math.max(...ss.map((x) => x.dur || 0));
+    let cob = '', barra = '';
+    if (u.k !== 'live' && dur > 0) {
+      const todos = ss.flatMap((x) => trechosDe(x).segs).sort((a, b) => a[0] - b[0]);
+      const un = [];
+      for (const t of todos) { const l = un[un.length - 1]; if (l && t[0] <= l[1] + 10) l[1] = Math.max(l[1], t[1]); else un.push([t[0], t[1]]); }
+      const pct = Math.min(100, Math.round((un.reduce((a, t) => a + t[1] - t[0], 0) / dur) * 100));
+      cob = `<small class="vg-cob">${pct}% do vídeo visto · parou em ${mmss(u.pos)} de ${mmss(dur)}</small>`;
+      barra = `<div class="tr-bar">${barraTl(un, dur, u.pos, { aprox: ss.every((x) => trechosDe(x).aprox) })}</div>`;
+    }
+    const sessoes = ss.map((x) => {
+      const { segs, aprox } = trechosDe(x);
+      const tr = segs.length ? segs.map((t) => `${aprox ? '≈ ' : ''}${mmss(t[0])}–${mmss(t[1])}`).join(', ') : 'ao vivo';
+      return `<li><span>${new Date(x.ini * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm(x.ini)}</span><span class="vg-tr">${tr}</span><b>${tempoVisto(vistoDe(x))}</b></li>`;
+    }).join('');
+    return `<details class="vg"><summary><span class="bk-t"><b>${esc(u.t)}</b><small>${KIND_AS[u.k] || 'Vídeo'}${u.s ? ' · ' + esc(u.s) : ''} · ${fmt(u.fim)}</small>${cob}</span><span class="vt">${tempoVisto(visto)}<small>${ss.length === 1 ? '1 sessão' : ss.length + ' sessões'}</small></span></summary>${barra}<ul class="vg-s">${sessoes}</ul></details>`;
+  });
+}
 // assistidos de um aparelho (aba do painel lateral)
 async function carregarVistos(mac) {
   $('#dlg-vistos').innerHTML = '<p class="muted small">Carregando…</p>';
@@ -1160,7 +1221,7 @@ async function carregarVistos(mac) {
     const w = await api('GET', { action: 'watched', days: 30, mac });
     if (!cur || cur.mac !== mac) return;
     $('#dlg-vistos').innerHTML = w.linhas.length
-      ? `<p class="muted small">${tempoVisto(w.tot.seg)} em ${w.tot.n} sessão(ões) · ${w.tot.titulos} título(s)</p><div class="bk-list">${w.linhas.slice(0, 60).map((x) => `<div class="bk"><span class="bk-t"><b>${esc(x.t)}</b><small>${KIND_AS[x.k] || 'Vídeo'}${x.s ? ' · ' + esc(x.s) : ''} · ${fmt(x.ini)}</small></span><span class="vt">${tempoVisto(x.fim - x.ini)}${x.k !== 'live' && x.dur > 0 ? `<small>${Math.min(100, Math.round((x.pos / x.dur) * 100))}%</small>` : ''}</span></div>`).join('')}</div>`
+      ? `<p class="muted small">${tempoVisto(w.linhas.reduce((a, x) => a + vistoDe(x), 0))} em ${w.tot.n} sessão(ões) · ${w.tot.titulos} título(s) · toque para ver as sessões</p><div class="bk-list">${gruposVistos(w.linhas).join('')}</div>`
       : '<p class="muted small">Nada assistido nos últimos 30 dias.</p>';
   } catch { $('#dlg-vistos').innerHTML = ''; }
 }
@@ -1389,6 +1450,7 @@ $('#term-limpar').addEventListener('click', async () => {
 new MutationObserver(() => {
   $$('[data-w]').forEach((el) => { el.style.width = el.dataset.w + '%'; delete el.dataset.w; });
   $$('[data-h]').forEach((el) => { el.style.height = el.dataset.h + '%'; delete el.dataset.h; });
+  $$('[data-x]').forEach((el) => { el.style.left = el.dataset.x + '%'; delete el.dataset.x; });
 })
   .observe(document.body, { childList: true, subtree: true });
 
